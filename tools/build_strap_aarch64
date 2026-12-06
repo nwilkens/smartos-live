@@ -73,15 +73,26 @@ elfdump -e "$bootstrap/lib/libc.so.1" | grep -q EM_AARCH64 || \
     fatal "$bootstrap is not an aarch64 image"
 
 bootstrap=$(cd "$bootstrap" && pwd -P)
-protodir=$(echo "$protodir" | sed 's+//*+/+g; s+/$++')
+name=$(basename "$protodir")
+[[ "$name" != . && "$name" != .. && -d "$(dirname "$protodir")" ]] || \
+    fatal "bad -d $protodir"
+protodir=$(cd "$(dirname "$protodir")" && pwd -P)/$name
+[[ -L "$protodir" ]] && fatal "$protodir is a link"
 case "$bootstrap/" in
 "$protodir"/*)
 	fatal "$protodir would remove the bootstrap image" ;;
 esac
+case "$protodir/" in
+"$bootstrap"/*)
+	fatal "$protodir is inside the bootstrap image" ;;
+esac
+pkg -R "$bootstrap" list -H >/dev/null || \
+    fatal "cannot read the package database of $bootstrap"
 
 tmpdir=$(mktemp -d /tmp/build_strap_aarch64.XXXXXX)
 trap 'rm -rf "$tmpdir"' EXIT
 
+# pkg list fails when some of the names are not installed.
 installed=$({ pkg -R "$bootstrap" list -H $REPLACED_PKGS 2>/dev/null || \
     true; } | awk '{ print $1 }')
 if [[ -n "$installed" ]]; then
@@ -90,6 +101,18 @@ if [[ -n "$installed" ]]; then
 fi | sort -u > "$tmpdir/replaced"
 (cd "$bootstrap" && find lib usr/lib usr/include ! -type d | sort) \
     > "$tmpdir/all"
+# Installs into the copy follow its links, so none may leave it.
+(cd "$bootstrap" && find lib usr/lib usr/include -type l | while read l; do
+	t=$(readlink "$l")
+	r=$(/usr/gnu/bin/realpath -m "$bootstrap/$(dirname "$l")/$t")
+	case "$t:$r/" in
+	/*)	echo "$l -> $t" ;;
+	*:"$bootstrap"/*) ;;
+	*)	echo "$l -> $t" ;;
+	esac
+done) > "$tmpdir/escapes"
+[[ -s "$tmpdir/escapes" ]] && \
+    fatal "links that leave the image: $(head -5 "$tmpdir/escapes")"
 comm -23 "$tmpdir/all" "$tmpdir/replaced" > "$tmpdir/keep"
 
 rm -rf "$protodir"
