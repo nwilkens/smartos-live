@@ -11,6 +11,13 @@
 
 use crate::error::VmadmError;
 
+/// bhyve's arm64 machine has virtio devices only (no AHCI or NVMe).
+const BHYVE_DISK_MODELS: &[&str] = if cfg!(target_arch = "aarch64") {
+    &["virtio"]
+} else {
+    &["virtio", "ahci", "nvme"]
+};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Brand {
     /// Native illumos zone for control-plane services.
@@ -134,7 +141,7 @@ impl Brand {
                     "-proc_session",
                 ],
                 // proptable.js:2383 bhyve disk_models.
-                disk_models: &["virtio", "ahci", "nvme"],
+                disk_models: BHYVE_DISK_MODELS,
                 interface_prefix: "net",
                 // bhyve does not accept the docker flag (proptable.js:802
                 // allows it only on lx/joyent-minimal) and carries no
@@ -360,7 +367,12 @@ mod tests {
         assert_eq!(f.limit_priv, Brand::Bhyve.features().limit_priv);
         // kvm disk models differ from bhyve.
         assert_eq!(f.disk_models, &["virtio", "scsi", "ide"]);
-        assert_eq!(Brand::Bhyve.features().disk_models, &["virtio", "ahci", "nvme"]);
+        let bhyve: &[&str] = if cfg!(target_arch = "aarch64") {
+            &["virtio"]
+        } else {
+            &["virtio", "ahci", "nvme"]
+        };
+        assert_eq!(Brand::Bhyve.features().disk_models, bhyve);
     }
 
     #[test]

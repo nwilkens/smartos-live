@@ -13,6 +13,10 @@ use crate::model::nic::{NicAddr, ruin_mac};
 use crate::model::spec::VmCreateSpec;
 use crate::zonecfg::doc::Zonecfg;
 
+/// bhyve's arm64 machine has one UART and no framebuffer, so no com2 and no
+/// VNC port.
+const ARM64: bool = cfg!(target_arch = "aarch64");
+
 /// Render the full `zonecfg -z <zone>` stdin blob for a create.
 /// `now` provides the `create-timestamp` and the transition expiry, so
 /// the output is deterministic for tests.
@@ -189,7 +193,9 @@ fn emit_attrs(z: &mut Zonecfg, spec: &VmCreateSpec) {
         if spec.brand == crate::brand::Brand::Bhyve {
             // com1/com2 default to the KVM-compatible values when unset.
             z.attr("com1", "/dev/zconsole");
-            z.attr("com2", "socket,/tmp/vm.ttyb");
+            if !ARM64 {
+                z.attr("com2", "socket,/tmp/vm.ttyb");
+            }
             if let Some(bootrom) = &spec.bootrom {
                 z.attr("bootrom", bootrom);
             }
@@ -207,7 +213,9 @@ fn emit_attrs(z: &mut Zonecfg, spec: &VmCreateSpec) {
         if let Some(boot) = &spec.boot {
             z.attr("boot", boot);
         }
-        if let Some(vnc) = spec.vnc_port {
+        if let Some(vnc) = spec.vnc_port
+            && !(ARM64 && spec.brand == crate::brand::Brand::Bhyve)
+        {
             z.attr("vnc-port", &vnc.to_string());
         }
         if let Some(flex) = spec.flexible_disk_size_mib {
@@ -421,7 +429,18 @@ mod tests {
             "brand": "bhyve", "ram": 512, "vnc_port": 5900, "boot": "order=cd"
         }));
         assert!(out.contains("set name=\"boot\"; set type=string; set value=\"order=cd\""));
-        assert!(out.contains("set name=\"vnc-port\"; set type=string; set value=\"5900\""));
+        if ARM64 {
+            assert!(!out.contains("vnc-port"));
+        } else {
+            assert!(out.contains("set name=\"vnc-port\"; set type=string; set value=\"5900\""));
+        }
+    }
+
+    #[test]
+    fn bhyve_serial_ports_follow_arch() {
+        let out = render(serde_json::json!({"brand": "bhyve", "ram": 512}));
+        assert!(out.contains("set name=\"com1\"; set type=string; set value=\"/dev/zconsole\""));
+        assert_eq!(out.contains("com2"), !ARM64);
     }
 
     #[test]

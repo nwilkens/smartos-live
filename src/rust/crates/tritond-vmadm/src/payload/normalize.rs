@@ -782,6 +782,16 @@ fn validate_spec(spec: &VmCreateSpec) -> Result<(), VmadmError> {
     // `/` but reject the zonecfg metacharacters).
     if let Some(bootrom) = &spec.bootrom {
         reject_zonecfg_text("bootrom", bootrom)?;
+        // The arm64 brand takes "uefi" (its U-Boot ROM) or a ROM path.
+        if cfg!(target_arch = "aarch64")
+            && spec.brand == crate::brand::Brand::Bhyve
+            && bootrom != "uefi"
+            && !bootrom.starts_with('/')
+        {
+            return Err(VmadmError::Payload(format!(
+                "bootrom {bootrom:?} is not available on aarch64 (use \"uefi\" or a path)"
+            )));
+        }
     }
     // boot order reaches the quoted HVM attr stream.
     if let Some(boot) = &spec.boot {
@@ -814,6 +824,11 @@ fn validate_spec(spec: &VmCreateSpec) -> Result<(), VmadmError> {
         }
         if let Some(model) = &nic.model {
             reject_zonecfg_ident("nic model", model)?;
+            if cfg!(target_arch = "aarch64") && spec.brand.is_hvm() && model != "virtio" {
+                return Err(VmadmError::Payload(format!(
+                    "nic model {model:?} is not available on aarch64 (valid: virtio)"
+                )));
+            }
         }
     }
     // Disk fields that reach the zonecfg device block (pci-slot is
@@ -928,6 +943,41 @@ mod tests {
             spec.disks[0].image_uuid.map(|u| u.to_string()).as_deref(),
             Some("6dde8b1a-0780-11e4-a57b-6b7ac24a7cd4")
         );
+    }
+
+    #[test]
+    fn aarch64_bhyve_limits() {
+        let arm64 = cfg!(target_arch = "aarch64");
+        let try_bhyve = |extra: serde_json::Value| {
+            let mut json = serde_json::json!({"brand": "bhyve", "ram": 512});
+            for (k, v) in extra.as_object().unwrap() {
+                json[k] = v.clone();
+            }
+            let p = VmadmCreatePayload::from_json_slice(json.to_string().as_bytes()).unwrap();
+            normalize(p, epoch()).is_ok()
+        };
+        assert_eq!(try_bhyve(serde_json::json!({"bootrom": "bios"})), !arm64);
+        assert_eq!(try_bhyve(serde_json::json!({"bootrom": "rom.bin"})), !arm64);
+        assert!(try_bhyve(serde_json::json!({"bootrom": "uefi"})));
+        assert!(try_bhyve(serde_json::json!({
+            "bootrom": "/usr/share/bhyve/uboot-rom.bin"
+        })));
+        assert_eq!(
+            try_bhyve(serde_json::json!({
+                "disks": [{ "boot": true, "model": "nvme", "size": 1024 }]
+            })),
+            !arm64
+        );
+        assert_eq!(
+            try_bhyve(serde_json::json!({
+                "nics": [{ "nic_tag": "admin", "ips": ["10.0.0.5/24"], "model": "e1000" }]
+            })),
+            !arm64
+        );
+        assert!(try_bhyve(serde_json::json!({
+            "disks": [{ "boot": true, "model": "virtio", "size": 1024 }],
+            "nics": [{ "nic_tag": "admin", "ips": ["10.0.0.5/24"], "model": "virtio" }]
+        })));
     }
 
     #[test]

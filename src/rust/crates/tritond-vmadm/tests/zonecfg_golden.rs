@@ -321,5 +321,14 @@ add property (name=mtu, value=\"1500\")
 end
 select net mac-addr=2:0:0:de:ad:2; add property (name=primary,value=\"true\"); end
 ";
+    // The arm64 bhyve machine has one UART.
+    let want = if cfg!(target_arch = "aarch64") {
+        want.replace(
+            "add attr; set name=\"com2\"; set type=string; set value=\"socket,/tmp/vm.ttyb\"; end\n",
+            "",
+        )
+    } else {
+        want.to_string()
+    };
     assert_eq!(got, want, "\n--- got ---\n{got}\n--- want ---\n{want}");
 }
