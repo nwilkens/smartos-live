@@ -137,6 +137,7 @@ CROSS_CC =		$(AARCH64_CROSS)/bin/$(AARCH64_TRIPLE)-gcc \
 			    -isystem $(PROTO)/usr/include \
 			    -L$(PROTO)/lib -L$(PROTO)/usr/lib
 LOCAL_DEFS =		CC="$(CROSS_CC)"
+DRIVERS_STAMP =		0-drivers-stamp
 else
 WORLD_MANIFESTS +=	$(MPROTO)/illumos-extra.manifest
 MANCHECK_CONFS +=	$(ROOT)/projects/illumos-extra/mancheck.conf
@@ -193,6 +194,7 @@ endif
 
 world: 0-preflight-stamp 0-strap-stamp 0-illumos-stamp 0-extra-stamp \
 	0-livesrc-stamp 0-local-stamp 0-tools-stamp 0-devpro-stamp \
+	$(DRIVERS_STAMP) \
 	$(TOOLS_TARGETS)
 
 live: world manifest boot $(TOOLS_TARGETS) $(MANCF_FILE) mancheck
@@ -289,7 +291,7 @@ $(MPROTO)/man.manifest: man/manifest | $(MPROTO)
 
 ifeq ($(TARGET_MACH),aarch64)
 $(MPROTO)/illumos.manifest: projects/illumos/manifest \
-    $(ILLUMOS_ARCH_MANIFEST) 0-illumos-stamp | $(MPROTO)
+    $(ILLUMOS_ARCH_MANIFEST) 0-illumos-stamp 0-drivers-stamp | $(MPROTO)
 	mkdir -p $(ROOT)/log
 	$(ARCH_MANIFEST) -k -r $(ROOT)/log/illumos.manifest.dropped \
 	    projects/illumos/manifest $(ILLUMOS_ARCH_MANIFEST) > $@.tmp
@@ -462,6 +464,12 @@ $(CTFTOOLS_TARBALL): 0-strap-stamp $(STAMPFILE)
 
 # additional illumos-extra content for proto itself
 ifeq ($(TARGET_MACH),aarch64)
+# Driver registration files, which pkg(5) writes on this machine.
+0-drivers-stamp: 0-illumos-stamp tools/build_driver_files
+	$(PYTHON) -I ./tools/build_driver_files -m $(TARGET_MACH) \
+	    -s $(ROOT)/projects/illumos/usr/src -p $(PROTO)
+	touch $@
+
 0-extra-stamp: 0-preflight-stamp 0-illumos-stamp braich/packages.aarch64 \
     tools/build_braich
 	$(PYTHON) -I ./tools/build_braich -r $(BRAICH_REPO) \

@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+#
+# This file and its contents are supplied under the terms of the
+# Common Development and Distribution License ("CDDL"), version 1.0.
+# You may only use this file in accordance with the terms of version
+# 1.0 of the CDDL.
+#
+# A full copy of the text of the CDDL should have accompanied this
+# source.  A copy of the CDDL is also available via the Internet at
+# http://www.illumos.org/license/CDDL.
+#
+
+#
+# Copyright 2026 Edgecast Cloud LLC.
+#
+
+"""
+Write the driver registration files of /etc (name_to_major, driver_aliases,
+minor_perm, driver_classes, device_policy, extra_privs) for a machine whose
+illumos tree registers its drivers through IPS driver actions rather than
+static files.
+
+On x86, illumos-joyent keeps these files whole in uts/intel/os.  For other
+machines uts/<mach>/os has only a few entries, and pkg(5) adds the rest when
+it installs a package with a driver action.  SmartOS installs no packages,
+so this tool does what pkg would: it resolves the package manifests for the
+machine with pkgmogrify(1), takes the driver actions of drivers that the
+proto area has, and adds them to the static entries.  Drivers that
+illumos-joyent registers only in the x86 files (zfd, inotify and others
+without a driver action) are taken from there, with their x86 major
+numbers.
+
+Usage: build_driver_files -m MACH -s SRC -p PROTO
+"""
+
+import argparse
+import glob
+import os
+import re
+import shlex
+import subprocess
+import sys
+
+FILES = ("name_to_major", "driver_aliases", "minor_perm", "driver_classes",
+         "device_policy", "extra_privs")
+
+
+def mog_defines(mach):
+    defs = {
+        "i386_ONLY": "#", "aarch64_ONLY": "#", mach + "_ONLY": "",
+        "not_i386": "", "not_aarch64": "", "not_" + mach: "#",
+        "ARCH": mach, "ARCH64": mach, "ARCH32": "",
+        "MULTILIB_ONLY": "#" if mach == "aarch64" else "",
+        "NOT_MULTILIB": "" if mach == "aarch64" else "#",
+        "CLOSED_ONLY": "#", "NOT_CLOSED": "",
+        "JAVA_ONLY": "#", "JAVA_8_ONLY": "#", "JAVA_11_ONLY": "#",
+        "BUILDPERL32": "#", "BUILDPERL64": "#",
+        "python3a_ONLY": "#", "python3b_ONLY": "#",
+    }
+    out = []
+    for k, v in defs.items():
+        out += ["-D", "%s=%s" % (k, v)]
+    return out
+
+
+def has_drivers(path, mdir):
+    """Does a manifest, or a manifest it includes, have a driver action?"""
+    with open(path) as f:
+        text = f.read()
+    if re.search(r"^\S*driver ", text, re.M):
+        return True
+    for inc in re.findall(r"^<include (\S+)>", text, re.M):
+        for cand in glob.glob(os.path.join(mdir, inc.replace("$(ARCH)", "*"))):
+            if has_drivers(cand, mdir):
+                return True
+    return False
+
+
+def driver_actions(pkgdir, mach):
+    """Driver actions of the package manifests, as attribute lists."""
+    mdir = os.path.join(pkgdir, "manifests")
+    manifests = [m for m in sorted(glob.glob(os.path.join(mdir, "*.p5m")))
+                 if has_drivers(m, mdir)]
+    cmd = ["pkgmogrify"] + mog_defines(mach) + \
+        ["-I", os.path.join(pkgdir, "transforms"), "-I", mdir]
+    out = []
+    for m in manifests:
+        res = subprocess.run(cmd + [m], stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, universal_newlines=True)
+        if res.returncode != 0:
+            sys.exit("build_driver_files: pkgmogrify %s:\n%s" %
+                     (m, res.stderr))
+        out += res.stdout.splitlines()
+    actions = []
+    for line in out:
+        if not line.startswith("driver "):
+            continue
+        attrs = []
+        for tok in shlex.split(line)[1:]:
+            key, _, val = tok.partition("=")
+            attrs.append((key, val))
+        actions.append(attrs)
+    return actions
+
+
+def has_module(proto, mach, name):
+    pats = ["kernel/drv/%s/%s", "usr/kernel/drv/%s/%s",
+            "platform/*/kernel/drv/%s/%s"]
+    return any(glob.glob(os.path.join(proto, p % (mach, name)))
+               for p in pats)
+
+
+def read_lines(path):
+    if not os.path.exists(path):
+        return []
+    with open(path) as f:
+        return [ln.rstrip("\n") for ln in f]
+
+
+def entries(lines):
+    """(name, line) for each entry line; comments and blanks dropped."""
+    out = []
+    for ln in lines:
+        s = ln.strip()
+        if not s or s.startswith("#"):
+            continue
+        name = s.split()[0].split(":")[0]
+        out.append((name, ln))
+    return out
+
+
+def driver_lines(attrs):
+    """Registration lines for one driver action, keyed by file."""
+    d = dict(attrs)
+    name = d["name"]
+    out = {f: [] for f in FILES}
+    for key, val in attrs:
+        if key == "alias":
+            out["driver_aliases"].append('%s "%s"' % (name, val))
+        elif key == "perms":
+            minor, rest = val.split(None, 1)
+            out["minor_perm"].append("%s:%s %s" % (name, minor, rest))
+        elif key == "class":
+            out["driver_classes"].append("%s\t%s" % (name, val))
+        elif key == "policy":
+            toks = val.split()
+            if "=" not in toks[0]:
+                out["device_policy"].append("%s:%s\t%s" % (
+                    name, toks[0], " ".join(toks[1:])))
+            else:
+                out["device_policy"].append("%s\t%s" % (name, val))
+        elif key == "privs":
+            out["extra_privs"].append("%s:%s" % (name, val))
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("-m", dest="mach", required=True)
+    ap.add_argument("-s", dest="src", required=True,
+                    help="illumos usr/src")
+    ap.add_argument("-p", dest="proto", required=True)
+    args = ap.parse_args()
+
+    base_dir = os.path.join(args.src, "uts", args.mach, "os")
+    x86_dir = os.path.join(args.src, "uts", "intel", "os")
+    base = {f: read_lines(os.path.join(base_dir, f)) for f in FILES}
+    x86 = {f: entries(read_lines(os.path.join(x86_dir, f))) for f in FILES}
+
+    known = {n for n, _ in entries(base["name_to_major"])}
+    majors = {int(ln.split()[1]) for _, ln in entries(base["name_to_major"])}
+    added = {f: [] for f in FILES}
+    new_names = []
+
+    # Drivers with an action for this machine.
+    acted = set()
+    for attrs in driver_actions(os.path.join(args.src, "pkg"), args.mach):
+        name = dict(attrs)["name"]
+        if name in acted or not has_module(args.proto, args.mach, name):
+            continue
+        acted.add(name)
+        if name in known:
+            continue
+        for f, lines in driver_lines(attrs).items():
+            added[f] += lines
+        new_names.append(name)
+
+    # Drivers registered only in the x86 files.
+    for name, ln in x86["name_to_major"]:
+        if name in known or name in acted or \
+                not has_module(args.proto, args.mach, name):
+            continue
+        new_names.append(name)
+        for f in FILES[1:]:
+            added[f] += [l for n, l in x86[f] if n == name]
+
+    x86_major = {n: int(l.split()[1]) for n, l in x86["name_to_major"]}
+    nxt = max(majors | set(x86_major.values())) + 1
+    for name in sorted(set(new_names)):
+        major = x86_major.get(name)
+        if major is None or major in majors:
+            major = nxt
+            nxt += 1
+        majors.add(major)
+        added["name_to_major"].append("%s %d" % (name, major))
+
+    etc = os.path.join(args.proto, "etc")
+    for f in FILES:
+        lines = base[f] + sorted(set(added[f]))
+        path = os.path.join(etc, f)
+        with open(path + ".tmp", "w") as out:
+            out.write("\n".join(lines) + "\n")
+        os.chmod(path + ".tmp", 0o644)
+        os.rename(path + ".tmp", path)
+    sys.stderr.write("build_driver_files: %d drivers added, %d from "
+                     "driver actions\n" % (len(set(new_names)),
+                                           len(acted - known)))
+
+
+if __name__ == "__main__":
+    main()
