@@ -471,10 +471,10 @@ ifeq ($(TARGET_MACH),aarch64)
 	touch $@
 
 0-extra-stamp: 0-preflight-stamp 0-illumos-stamp braich/packages.aarch64 \
-    tools/build_braich
+    tools/build_braich $(shell find braich/replace -type f)
 	$(PYTHON) -I ./tools/build_braich -r $(BRAICH_REPO) \
 	    -i $(BRAICH_PROTO) -p $(PROTO) -o $(BRAICH_MANIFEST) \
-	    braich/packages.aarch64
+	    -R braich/replace braich/packages.aarch64
 	touch $@
 else
 0-extra-stamp: 0-preflight-stamp 0-illumos-stamp

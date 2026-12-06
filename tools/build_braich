@@ -25,8 +25,9 @@ the proto area and listed in a manifest snippet, with the modes and owners
 the packages give them.  Paths that the proto area already has are left to
 illumos.  Headers, static libraries and documentation other than the
 section 1 and 8 manual pages of the commands are not delivered.
+A file under REPLACE takes the place of the package file at the same path.
 
-Usage: build_braich -r REPO -i IMAGE -p PROTO -o MANIFEST PACKAGES
+Usage: build_braich -r REPO -i IMAGE -p PROTO -o MANIFEST [-R REPLACE] PACKAGES
 """
 
 import argparse
@@ -170,6 +171,7 @@ def main():
     ap.add_argument("-i", dest="image", required=True)
     ap.add_argument("-p", dest="proto", required=True)
     ap.add_argument("-o", dest="manifest", required=True)
+    ap.add_argument("-R", dest="replace")
     ap.add_argument("packages")
     args = ap.parse_args()
 
@@ -181,6 +183,7 @@ def main():
     paths = []
     pkg_dirs = {}
     skipped = 0
+    replaced = set()
     for kind, path, mode, owner, group, target in contents(args.image, pkgs):
         src = os.path.join(args.image, path)
         dst = os.path.join(args.proto, path)
@@ -191,6 +194,11 @@ def main():
             os.makedirs(dst, exist_ok=True)
             pkg_dirs[path] = (mode, owner, group)
             continue
+        if kind == "file" and args.replace:
+            alt = os.path.join(args.replace, path)
+            if os.path.isfile(alt) and not os.path.islink(alt):
+                src = alt
+                replaced.add(path)
         if kind == "hardlink":
             tpath = os.path.normpath(os.path.join(
                 os.path.dirname(path), target)).lstrip("/")
@@ -199,6 +207,8 @@ def main():
             entry = "s %s=%s" % (path, os.readlink(src))
         else:
             entry = "f %s %s %s %s" % (path, mode, owner, group)
+        if os.path.lexists(dst) and path in replaced and not same(src, dst):
+            os.unlink(dst)
         if os.path.lexists(dst):
             # Ours from an earlier run, or illumos's.
             if same(src, dst):
@@ -214,6 +224,14 @@ def main():
             shutil.copy2(src, dst)
         lines.append(entry)
         paths.append(path)
+
+    if args.replace:
+        for top, _, names in os.walk(args.replace):
+            for n in names:
+                rel = os.path.relpath(os.path.join(top, n), args.replace)
+                if rel not in replaced:
+                    sys.exit("build_braich: %s replaces no package file" %
+                             rel)
 
     for d in owned_dirs(args.proto, paths, pkg_dirs):
         lines.append("d %s %s %s %s" % ((d,) +

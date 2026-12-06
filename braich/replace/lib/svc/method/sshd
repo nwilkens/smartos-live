@@ -1,0 +1,58 @@
+#!/sbin/sh
+#
+# Copyright 2010 Sun Microsystems, Inc.  All rights reserved.
+# Use is subject to license terms.
+#
+# Copyright 2016 Hans Rosenfeld <rosenfeld@grumpf.hope-2000.org>
+# Copyright 2024 OmniOS Community Edition (OmniOSce) Association.
+# Copyright 2026 Edgecast Cloud LLC.
+#
+
+. /lib/svc/share/ipf_include.sh
+. /lib/svc/share/smf_include.sh
+
+rc=$SMF_EXIT_OK
+
+create_ipf_rules()
+{
+	FMRI=$1
+	ipf_file=`fmri_to_file ${FMRI} $IPF_SUFFIX`
+	ipf6_file=`fmri_to_file ${FMRI} $IPF6_SUFFIX`
+	policy=`get_policy ${FMRI}`
+
+	tports=`/usr/sbin/sshd -T 2>/dev/null | awk '/^port / {print $2}'`
+
+	echo "# $FMRI" >$ipf_file
+	echo "# $FMRI" >$ipf6_file
+	for port in $tports; do
+		generate_rules $FMRI $policy "tcp" $port $ipf_file
+		generate_rules $FMRI $policy "tcp" $port $ipf6_file _6
+	done
+}
+
+case $1 in
+'ipfilter')
+	create_ipf_rules $2
+	;;
+
+'start')
+	# If host keys don't exist when the service is started, create them.
+	# If we can't, we will flag this service as degraded but still allow it
+	# to attempt to start to end up with a system that is as functional as
+	# possible, and potentially has a running sshd to aid remote recovery.
+	# SmartOS keeps host keys in /var/ssh, as /etc is not persistent.
+	mkdir -p -m 0755 /var/ssh || rc=$SMF_EXIT_MON_DEGRADE
+	for t in rsa ecdsa ed25519; do
+		k=/var/ssh/ssh_host_${t}_key
+		[ -f $k ] || /usr/bin/ssh-keygen -q -t $t -N '' -f $k ||
+		    rc=$SMF_EXIT_MON_DEGRADE
+	done
+	/usr/sbin/sshd || rc=$SMF_EXIT_ERR_FATAL
+	;;
+*)
+	echo "Usage: $0 start"
+	rc=$SMF_ERROR_FATAL
+	;;
+esac
+
+exit $rc
