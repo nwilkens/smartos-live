@@ -10,6 +10,7 @@
  *
  * Copyright (c) 2018, Joyent, Inc.
  * Copyright 2023 MNX Cloud, Inc.
+ * Copyright 2026 Edgecast Cloud LLC.
  */
 
 /*
@@ -43,6 +44,10 @@
  *
  * So this tool needs to fix up then write a modified MBR, populate the GPT
  * header and partition tables, and write out the ESP and biosboot images.
+ *
+ * Machines without a BIOS (aarch64) boot only through the ESP.  Without -m
+ * and -b, partition 1 is left unused, the root partition follows the ESP and
+ * the MBR is the protective one that libefi writes.
  * It is sort of an unholy merger of zpool_label_disk(ZPOOL_CREATE_BOOT_LABEL)
  * and installboot(8).
  *
@@ -140,7 +145,7 @@ usage(const char *fmt, ...)
 	}
 
 	(void) fprintf(stderr,
-	    "Usage: %s -o image.usb -m mbr -e efifs -b biosboot\n"
+	    "Usage: %s -o image.usb -e efifs [-m mbr -b biosboot]\n"
 	    "\n"
 	    "Format a USB/ISO image for booting SmartOS or Triton.\n"
 	    "\n"
@@ -239,7 +244,7 @@ set_part(struct dk_part *part, diskaddr_t start, diskaddr_t size,
 }
 
 static void
-write_efi(size_t esplen)
+write_efi(size_t esplen, boolean_t legacy)
 {
 	struct dk_gpt *vtoc;
 	diskaddr_t start = START_SECT;
@@ -253,12 +258,13 @@ write_efi(size_t esplen)
 	    "loader", V_SYSTEM);
 
 	start += esplen / LBSIZE;
-	biosboot_start = start;
 
-	set_part(&vtoc->efi_parts[1], start, LEGACY_BOOTPART_BLOCKS,
-	    "boot", V_BOOT);
-
-	start += LEGACY_BOOTPART_BLOCKS;
+	if (legacy) {
+		biosboot_start = start;
+		set_part(&vtoc->efi_parts[1], start, LEGACY_BOOTPART_BLOCKS,
+		    "boot", V_BOOT);
+		start += LEGACY_BOOTPART_BLOCKS;
+	}
 
 	size = vtoc->efi_last_u_lba + 1 - (EFI_MIN_RESV_SIZE + start);
 	size = P2ALIGN(size, MB_BLOCKS);
@@ -337,6 +343,7 @@ main(int argc, char *argv[])
 	const char *outpath = NULL;
 	size_t biosbootlen;
 	char *biosboot;
+	boolean_t legacy;
 	size_t esplen;
 	char *esp;
 	char *mbr;
@@ -370,22 +377,18 @@ main(int argc, char *argv[])
 		}
 	}
 
-	if (biosbootpath == NULL || esppath == NULL || mbrpath == NULL ||
-	    outpath == NULL)
+	if (esppath == NULL || outpath == NULL)
 		usage("missing argument\n");
+
+	if ((biosbootpath == NULL) != (mbrpath == NULL))
+		usage("-m and -b go together\n");
+	legacy = (mbrpath != NULL);
 
 	if (optind != argc)
 		usage("too many arguments\n");
 
 	if ((outfile = open(outpath, O_RDWR)) == -1)
 		err(EXIT_FAILURE, "failed to open %s for writing", outpath);
-
-	mbr = read_file(mbrpath, SECTOR_SIZE, NULL);
-
-	if (((struct mboot *)mbr)->signature != MBB_MAGIC) {
-		errx(EXIT_FAILURE, "MBR has incorrect magic %hx",
-		    ((struct mboot *)mbr)->signature);
-	}
 
 	esp = read_file(esppath, 0, &esplen);
 
@@ -394,10 +397,24 @@ main(int argc, char *argv[])
 		    PART_ALIGN);
 	}
 
+	if (!legacy) {
+		write_efi(esplen, B_FALSE);
+		write_esp(esp, esplen);
+		(void) close(outfile);
+		return (EXIT_SUCCESS);
+	}
+
+	mbr = read_file(mbrpath, SECTOR_SIZE, NULL);
+
+	if (((struct mboot *)mbr)->signature != MBB_MAGIC) {
+		errx(EXIT_FAILURE, "MBR has incorrect magic %hx",
+		    ((struct mboot *)mbr)->signature);
+	}
+
 	biosboot = read_file(biosbootpath, LEGACY_BOOTPART_SIZE, &biosbootlen);
 
 	write_mbr(mbr, esplen, biosbootlen);
-	write_efi(esplen);
+	write_efi(esplen, B_TRUE);
 	write_esp(esp, esplen);
 	write_biosboot(biosboot, biosbootlen);
 
