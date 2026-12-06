@@ -13,6 +13,7 @@
 #
 # Copyright (c) 2019, Joyent, Inc.
 # Copyright 2022 MNX Cloud, Inc.
+# Copyright 2026 Edgecast Cloud LLC.
 #
 
 #
@@ -60,6 +61,17 @@ bi_usb_image_name=
 bi_rootdir=
 bi_efimnt=
 bi_tmpdir=
+
+#
+# aarch64 machines boot only from UEFI: the image has no MBR boot code or
+# BIOS stage 2, and the loader is the aarch64 removable-media path.
+#
+bi_mach=${TARGET_MACH:-i386}
+case $bi_mach in
+i386)	bi_efi_boot=bootx64.efi ;;
+aarch64) bi_efi_boot=bootaa64.efi ;;
+*)	printf "unknown TARGET_MACH %s\n" "$bi_mach" >&2; exit 1 ;;
+esac
 
 function detach_lofi()
 {
@@ -156,7 +168,7 @@ function create_esp()
 	pfrun mount -F pcfs -o foldcase $bi_esp_blkdev $efimnt
 	pfrun mkdir -p $efimnt/efi/boot
 	pfrun cp $bi_wsroot/proto.boot/boot/loader64.efi \
-	    $efimnt/efi/boot/bootx64.efi
+	    $efimnt/efi/boot/$bi_efi_boot
 	pfrun umount $efimnt
 	pfrun lofiadm -d $bi_esp_blkdev
 }
@@ -187,7 +199,25 @@ function populate_root()
 		exit 1 ;;
 	esac
 
-	cat <<EOF >$bi_tmpdir/loader.conf
+	if [[ $bi_mach == aarch64 ]]; then
+		#
+		# The serial console is whatever UART the firmware describes
+		# (ACPI SPCR or the device tree).  Systems with ACPI have their
+		# own unix under ${IMPLARCH}; the root file system is the
+		# ramdisk, which the aarch64 loader does not set by itself.
+		#
+		cat <<EOF >$bi_tmpdir/loader.conf
+console="\${default-uart-name},text"
+bootfile="/platform/\${IMPLARCH}/kernel/\${ISADIR}/unix;/platform/\${BASEARCH}/kernel/\${ISADIR}/unix"
+fstype="ufs"
+bootpath="/ramdisk:a"
+loader_logo="smartos"
+loader_brand="smartos"
+root_shadow=${shadow}
+smartos="true"
+EOF
+	else
+		cat <<EOF >$bi_tmpdir/loader.conf
 console="$console"
 os_console="$bi_console"
 ttya-mode="115200,8,n,1,-"
@@ -199,6 +229,7 @@ loader_brand="smartos"
 root_shadow=${shadow}
 smartos="true"
 EOF
+	fi
 	pfrun mv $bi_tmpdir/loader.conf $dir/boot/loader.conf
 	pfrun chmod 644 $dir/boot/loader.conf
 	print "done"
@@ -256,10 +287,17 @@ function create_image()
 	bi_lofi_blkdev=$(pfexec lofiadm -a $file)
 	[[ $? == 0 ]] || fail "Failed to create lofi device"
 
-	pfrun $bi_wsroot/tools/format_image/format_image \
-	    -m $bi_wsroot/proto.boot/boot/pmbr \
-	    -b $bi_wsroot/proto.boot/boot/gptzfsboot -e $tmpdir/esp.img \
-	    -o ${bi_lofi_blkdev/lofi/rlofi} >$tmpdir/partition.map
+	if [[ $bi_mach == aarch64 ]]; then
+		pfrun $bi_wsroot/tools/format_image/format_image \
+		    -e $tmpdir/esp.img \
+		    -o ${bi_lofi_blkdev/lofi/rlofi} >$tmpdir/partition.map
+	else
+		pfrun $bi_wsroot/tools/format_image/format_image \
+		    -m $bi_wsroot/proto.boot/boot/pmbr \
+		    -b $bi_wsroot/proto.boot/boot/gptzfsboot \
+		    -e $tmpdir/esp.img \
+		    -o ${bi_lofi_blkdev/lofi/rlofi} >$tmpdir/partition.map
+	fi
 
 	pfrun lofiadm -d $bi_lofi_blkdev
 }
@@ -355,6 +393,9 @@ unalias -a
 [[ $bi_proforma_only == 1 ]] && [[ $bi_make_iso == 1 ]] && \
     usage "-p and -I are mutually exclusive"
 
+[[ $bi_mach != i386 ]] && [[ $bi_proforma_only == 1 || $bi_make_iso == 1 ]] \
+    && usage "only USB images are built for $bi_mach"
+
 [[ -e $bi_wsroot/output/platform-latest ]] || \
     fail "No platform image found in $bi_wsroot/output"
 
@@ -415,7 +456,12 @@ if [[ $bi_proforma_only == 1 ]]; then
 	copy_results $bi_wsroot/proto.images ${bi_proforma_prefix}gb.img ${bi_proforma_prefix}gb.
 else
 	print "Compressing USB image ..."
-	pfrun /opt/local/bin/pigz $bi_tmpdir/smartos.usb
+	if [[ -x /opt/local/bin/pigz ]]; then
+		pfrun /opt/local/bin/pigz $bi_tmpdir/smartos.usb
+	else
+		# mkfile(8) set the sticky bit, which gzip refuses without -f.
+		pfrun gzip -f $bi_tmpdir/smartos.usb
+	fi
 	copy_results $bi_wsroot/output-usb $bi_usb_image_name ""
 fi
 
