@@ -683,6 +683,9 @@ tab-complete UUIDs rather than having to type them out for every command.
         the VM so /uefi-debug.bin will actually be something like the path
         /zones/<uuid>/root/uefi-debug.img from the global zone.
 
+        On aarch64 the values are 'uefi' (edk2, the default), 'uboot' (U-Boot)
+        or a path; 'bios' is not available.
+
         type: string
         vmtype: bhyve
         listable: no

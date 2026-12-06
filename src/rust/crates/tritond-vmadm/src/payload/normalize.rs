@@ -679,6 +679,25 @@ fn netmask_to_prefix(netmask: &str) -> Result<u8, VmadmError> {
     Ok(bits.count_ones() as u8)
 }
 
+/// The bhyve `bootrom` names: edk2 ("uefi") on both, U-Boot ("uboot") on
+/// arm64, edk2 with CSM ("bios") on x86.
+const BHYVE_BOOTROMS: &str = if cfg!(target_arch = "aarch64") {
+    "\"uefi\", \"uboot\" or an absolute path"
+} else {
+    "\"bios\", \"uefi\" or an absolute path"
+};
+
+fn bhyve_bootrom_ok(rom: &str) -> bool {
+    if rom.starts_with('/') || rom == "uefi" {
+        true
+    } else if cfg!(target_arch = "aarch64") {
+        rom == "uboot"
+    } else {
+        // The x86 brand has always passed other names to bhyve unchanged.
+        rom != "uboot"
+    }
+}
+
 /// Reject characters that would let a payload value break out of the
 /// quoted `zonecfg` command stream (CTF-grade defense: hostname, dns
 /// domain, resolvers, bhyve-extra-opts all flow into `set value="..."`).
@@ -782,14 +801,9 @@ fn validate_spec(spec: &VmCreateSpec) -> Result<(), VmadmError> {
     // `/` but reject the zonecfg metacharacters).
     if let Some(bootrom) = &spec.bootrom {
         reject_zonecfg_text("bootrom", bootrom)?;
-        // The arm64 brand takes "uefi" (its U-Boot ROM) or a ROM path.
-        if cfg!(target_arch = "aarch64")
-            && spec.brand == crate::brand::Brand::Bhyve
-            && bootrom != "uefi"
-            && !bootrom.starts_with('/')
-        {
+        if spec.brand == crate::brand::Brand::Bhyve && !bhyve_bootrom_ok(bootrom) {
             return Err(VmadmError::Payload(format!(
-                "bootrom {bootrom:?} is not available on aarch64 (use \"uefi\" or a path)"
+                "bootrom {bootrom:?} is not available on this platform (use {BHYVE_BOOTROMS})"
             )));
         }
     }
@@ -946,6 +960,18 @@ mod tests {
     }
 
     #[test]
+    fn bhyve_bootrom_names() {
+        let arm64 = cfg!(target_arch = "aarch64");
+        assert!(bhyve_bootrom_ok("uefi"));
+        assert!(bhyve_bootrom_ok("/usr/share/bhyve/uefi-rom.bin"));
+        assert!(bhyve_bootrom_ok("/usr/share/bhyve/uboot-rom.bin"));
+        assert_eq!(bhyve_bootrom_ok("uboot"), arm64);
+        assert_eq!(bhyve_bootrom_ok("bios"), !arm64);
+        assert_eq!(bhyve_bootrom_ok("rom.bin"), !arm64);
+        assert_eq!(bhyve_bootrom_ok(""), !arm64);
+    }
+
+    #[test]
     fn aarch64_bhyve_limits() {
         let arm64 = cfg!(target_arch = "aarch64");
         let try_bhyve = |extra: serde_json::Value| {
@@ -959,6 +985,7 @@ mod tests {
         assert_eq!(try_bhyve(serde_json::json!({"bootrom": "bios"})), !arm64);
         assert_eq!(try_bhyve(serde_json::json!({"bootrom": "rom.bin"})), !arm64);
         assert!(try_bhyve(serde_json::json!({"bootrom": "uefi"})));
+        assert_eq!(try_bhyve(serde_json::json!({"bootrom": "uboot"})), arm64);
         assert!(try_bhyve(serde_json::json!({
             "bootrom": "/usr/share/bhyve/uboot-rom.bin"
         })));
