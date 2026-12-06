@@ -130,11 +130,14 @@ MANCHECK_CONFS +=	$(ROOT)/projects/illumos-extra/mancheck.conf
 #
 ifeq ($(TARGET_MACH),aarch64)
 ARCH_MANIFEST =		$(PYTHON) -I ./tools/arch_manifest -m $(TARGET_MACH) \
-			    -p $(PROTO)
+			    -p $(PROTO) -s 5.12=5.44 \
+			    -s i86pc-solaris-64int=aarch64-solaris-64 \
+			    -s perl5.12.3=perl5.44.0
 # dtrace -G for aarch64 objects (openssh's SFTP provider).
 SUBDIR_DEFS +=		DTRACE=$(CTFBINDIR)/../amd64/dtrace
 # Entries for files that exist only on this machine.
 ILLUMOS_ARCH_MANIFEST =	$(wildcard projects/illumos/manifest.$(TARGET_MACH))
+EXTRA_ARCH_MANIFEST =	$(wildcard projects/illumos-extra/manifest.$(TARGET_MACH))
 CROSS_CC =		$(AARCH64_CROSS)/bin/$(AARCH64_TRIPLE)-gcc \
 			    --sysroot=$(AARCH64_SYSROOT) \
 			    -isystem $(PROTO)/usr/include \
@@ -321,8 +324,8 @@ ifeq ($(TARGET_MACH),aarch64)
 ARCH_MANIFEST_EXTRA = \
 	mkdir -p $(ROOT)/log && \
 	$(ARCH_MANIFEST) -r $(ROOT)/log/illumos-extra.manifest.dropped \
-	    $@ > $@.tmp && mv $@.tmp $@
-$(MPROTO)/illumos-extra.manifest: tools/arch_manifest
+	    $@ $(EXTRA_ARCH_MANIFEST) > $@.tmp && mv $@.tmp $@
+$(MPROTO)/illumos-extra.manifest: tools/arch_manifest $(EXTRA_ARCH_MANIFEST)
 endif
 
 $(MPROTO)/%.sd.manifest: projects/local/%/Makefile projects/local/%/manifest

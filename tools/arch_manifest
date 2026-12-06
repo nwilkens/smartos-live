@@ -23,7 +23,9 @@ directories replaced: "amd64" becomes the target's 64-bit directory or, for
 libraries and commands outside the kernel trees, is folded into its parent
 (aarch64 is LP64 only, so /usr/lib holds the 64-bit libraries and lib/64 is
 "."), "i86pc" becomes the target's platform directory, and the 32-bit "i86"
-and "i386" directories are folded away.  The first candidate that exists in
+and "i386" directories are folded away.  Each -s FROM=TO replaces directory
+FROM with TO as well, for directories such as perl's that are named by
+version.  The first candidate that exists in
 the proto area is kept.  Symbolic links take their target from the proto
 area.  Entries with no candidate are dropped and listed in the report, as
 are links to dropped entries and, on LP64-only machines, the "32" links.
@@ -35,7 +37,8 @@ area has and no entry named are added, so a target's own drivers are
 delivered.  With -b the
 same is done for /boot.
 
-Usage: arch_manifest -m MACH -p PROTO [-k] [-b] [-r REPORT] MANIFEST...
+Usage: arch_manifest -m MACH -p PROTO [-k] [-b] [-s FROM=TO]... [-r REPORT]
+    MANIFEST...
 """
 
 import argparse
@@ -84,8 +87,11 @@ def candidates(path, subst):
 
 
 class Mapper:
-    def __init__(self, mach, proto):
-        self.subst = MACHS[mach]
+    def __init__(self, mach, proto, extra=()):
+        self.subst = dict(MACHS[mach])
+        for spec in extra:
+            old, _, new = spec.partition("=")
+            self.subst[old] = [new]
         self.lp64 = mach in LP64_ONLY
         self.proto = proto
         self.entries = {}
@@ -258,11 +264,18 @@ def main():
                     help="add kernel and platform files")
     ap.add_argument("-b", dest="boot", action="store_true",
                     help="add /boot files")
+    ap.add_argument("-s", dest="subst", action="append", default=[],
+                    metavar="FROM=TO", help="also replace directory FROM")
     ap.add_argument("-r", dest="report", help="report of changes")
     ap.add_argument("manifests", nargs="+")
     args = ap.parse_args()
 
-    m = Mapper(args.mach, args.proto)
+    for spec in args.subst:
+        old, _, new = spec.partition("=")
+        if not old or not new or "/" in spec or \
+                old in (".", "..") or new in (".", ".."):
+            sys.exit("bad -s argument: %s" % spec)
+    m = Mapper(args.mach, args.proto, args.subst)
     for name in args.manifests:
         with open(name) as f:
             for line in f:
