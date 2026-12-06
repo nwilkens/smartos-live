@@ -39,7 +39,8 @@ ramdisk=zonespool
 size=$1
 dir=
 timer=
-created=
+made_ramdisk=
+made_pool=
 
 function fail
 {
@@ -99,9 +100,11 @@ function cleanup
 	set +o errexit
 	[[ -n $timer ]] && kill $timer 2>/dev/null
 	[[ -n $dir ]] && rm -rf "$dir"
-	if (( status != 0 )) && [[ -n $created ]]; then
+	if (( status != 0 )) && [[ -n $made_pool ]]; then
 		umount /usbkey 2>/dev/null
 		zpool destroy -f $pool 2>/dev/null
+	fi
+	if (( status != 0 )) && [[ -n $made_ramdisk ]]; then
 		ramdiskadm -d $ramdisk 2>/dev/null
 	fi
 	return $status
@@ -131,9 +134,10 @@ cat >$dir/answers.json <<EOF
 }
 EOF
 
-created=1
 ramdiskadm -a $ramdisk $size
+made_ramdisk=1
 zpool create -f -O atime=off $pool /dev/ramdisk/$ramdisk
+made_pool=1
 
 #
 # Setup sizes swap like DRAM and makes a dump device, neither of which a
@@ -151,7 +155,7 @@ setup=$!
 ( sleep 900; kill $setup ) 2>/dev/null &
 timer=$!
 wait $setup || fail "setup failed"
-kill $timer
+kill $timer 2>/dev/null || true
 timer=
 [[ -f /usbkey/config ]] || fail "setup wrote no config"
 
