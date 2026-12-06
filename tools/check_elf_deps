@@ -92,12 +92,11 @@ def read_dynamic(path):
         return data[start:data.index(b"\0", start)].decode()
 
     needed = [string(v) for t, v in entries if t == DT_NEEDED]
-    # ld.so.1 ignores DT_RPATH when DT_RUNPATH is present.
-    paths = [v for t, v in entries if t == DT_RUNPATH] or \
-        [v for t, v in entries if t == DT_RPATH]
+    # ld.so.1 uses the last DT_RPATH or DT_RUNPATH entry.
+    paths = [v for t, v in entries if t in (DT_RPATH, DT_RUNPATH)]
     runpaths = []
-    for v in paths:
-        runpaths += [p for p in string(v).split(":") if p]
+    if paths:
+        runpaths = [p for p in string(paths[-1]).split(":") if p]
     return needed, runpaths
 
 
