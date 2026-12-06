@@ -135,6 +135,16 @@ def contents(image, pkgs):
     return actions
 
 
+def inside(top, path):
+    """
+    Whether path, with its parent's links resolved, stays under top.  The
+    path itself may be a link, which is copied, not followed.
+    """
+    parent = os.path.realpath(os.path.dirname(path))
+    top = os.path.realpath(top)
+    return parent == top or parent.startswith(top + os.sep)
+
+
 def same(src, dst):
     if os.path.islink(src) or os.path.islink(dst):
         return (os.path.islink(src) and os.path.islink(dst) and
@@ -185,8 +195,13 @@ def main():
     skipped = 0
     replaced = set()
     for kind, path, mode, owner, group, target in contents(args.image, pkgs):
+        if os.path.isabs(path) or ".." in path.split("/"):
+            sys.exit("build_braich: bad package path %r" % path)
         src = os.path.join(args.image, path)
         dst = os.path.join(args.proto, path)
+        if not inside(args.image, src) or not inside(args.proto, dst):
+            sys.exit("build_braich: %s leaves the image or proto area" %
+                     path)
         # Facets and mediators decide what the image really has.
         if not os.path.lexists(src) or excluded(path):
             continue
