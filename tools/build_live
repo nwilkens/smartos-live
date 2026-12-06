@@ -76,7 +76,8 @@ bi_log=
 #
 # Machine-specific names.  bi_plat and bi_isa name the platform and 64-bit
 # ISA directories, bi_ksh is the ksh93 that /usr/bin/sh points at, and
-# bi_under_ksh is the copy of it that early boot uses before /usr is mounted.
+# bi_under_ksh lists the ksh93 that /sbin/sh reaches before /usr is mounted,
+# with any links on the way there.
 #
 bi_mach=${TARGET_MACH:-i386}
 case $bi_mach in
@@ -84,13 +85,13 @@ i386)
 	bi_plat=i86pc
 	bi_isa=amd64
 	bi_ksh=i86/ksh93
-	bi_under_ksh=bin/i86/ksh93
+	bi_under_ksh=( bin/i86/ksh93 )
 	;;
 aarch64)
 	bi_plat=armv8
 	bi_isa=aarch64
 	bi_ksh=ksh93
-	bi_under_ksh=bin/ksh93
+	bi_under_ksh=( bin/ksh93 bin/aarch64/ksh93 )
 	;;
 *)
 	printf 'unknown TARGET_MACH "%s"\n' "$bi_mach" >&2
@@ -555,7 +556,7 @@ function bi_file_fixups
 	local -a underfiles=(
 		"bin/cat"
 		"bin/head"
-		"$bi_under_ksh"
+		"${bi_under_ksh[@]}"
 		"bin/ls"
 		"kernel/sched/$bi_isa/FSS"
 		"lib/fm/libfmevent.so"
