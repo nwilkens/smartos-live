@@ -25,10 +25,14 @@ libraries and commands outside the kernel trees, is folded into its parent
 "."), "i86pc" becomes the target's platform directory, and the 32-bit "i86"
 and "i386" directories are folded away.  The first candidate that exists in
 the proto area is kept.  Symbolic links take their target from the proto
-area.  Entries with no candidate are dropped and listed in the report.
+area.  Entries with no candidate are dropped and listed in the report, as
+are links to dropped entries and, on LP64-only machines, the "32" links.
+When two different entries map to one path, the first is kept and the other
+is listed in the report.
 
-With -k, kernel modules and platform files that the proto area has and no
-entry named are added, so a target's own drivers are delivered.  With -b the
+With -k, kernel modules, platform files and devfsadm modules that the proto
+area has and no entry named are added, so a target's own drivers are
+delivered.  With -b the
 same is done for /boot.
 
 Usage: arch_manifest -m MACH -p PROTO [-k] [-b] [-r REPORT] MANIFEST...
@@ -49,11 +53,13 @@ MACHS = {
     },
 }
 
+LP64_ONLY = ("aarch64",)
+
 # Trees where a machine directory may not be folded into its parent.
 KERNEL_TREES = ("kernel/", "usr/kernel/", "platform/", "usr/platform/")
 
 ADD_TREES = {
-    "kernel": ("kernel", "usr/kernel", "platform"),
+    "kernel": ("kernel", "usr/kernel", "platform", "usr/lib/devfsadm"),
     "boot": ("boot",),
 }
 
@@ -80,10 +86,14 @@ def candidates(path, subst):
 class Mapper:
     def __init__(self, mach, proto):
         self.subst = MACHS[mach]
+        self.lp64 = mach in LP64_ONLY
         self.proto = proto
         self.entries = {}
+        self.links = {}
         self.order = []
         self.dropped = []
+        self.dropped_paths = set()
+        self.collided = []
         self.added = []
 
     def exists(self, path):
@@ -103,9 +113,29 @@ class Mapper:
 
     def emit(self, path, line):
         if path in self.entries:
+            old = self.entries[path]
+            if old != line and not (line.startswith("d ") and
+                                    old.startswith("d ")):
+                self.collided.append(line)
             return
         self.entries[path] = line
         self.order.append(path)
+
+    def drop(self, path, line):
+        self.dropped.append(line)
+        self.dropped_paths.add(path)
+
+    def prune_links(self):
+        """
+        Drop links, other than those the proto area has, whose target is an
+        entry that was dropped.
+        """
+        for path, resolved in self.links.items():
+            if resolved in self.dropped_paths and \
+                    self.find(resolved) is None and \
+                    not self.islink(path) and path in self.entries:
+                self.drop(path, self.entries.pop(path))
+        self.order = [p for p in self.order if p in self.entries]
 
     def link_target(self, path, target, cand):
         """
@@ -155,12 +185,18 @@ class Mapper:
         kind = fields[0]
         if kind in ("s", "h"):
             path, _, target = fields[1].partition("=")
+            if self.lp64 and kind == "s" and \
+                    os.path.basename(path) == "32":
+                self.drop(path, line)
+                return
             mapped = self.map_link(kind, path, target)
             if mapped is None:
-                self.dropped.append(line)
-            else:
-                self.emit(mapped[0], "%s %s=%s" % (kind, mapped[0],
-                                                     mapped[1]))
+                self.drop(path, line)
+                return
+            self.emit(mapped[0], "%s %s=%s" % (kind, mapped[0], mapped[1]))
+            if kind == "s" and not target.startswith("/"):
+                self.links[mapped[0]] = os.path.normpath(
+                    os.path.join(os.path.dirname(path), target))
             return
 
         path = fields[1]
@@ -169,7 +205,7 @@ class Mapper:
                 len(candidates(path, self.subst)) == 1:
             found = path
         if found is None:
-            self.dropped.append(line)
+            self.drop(path, line)
         elif kind == "f" and self.islink(found):
             target = os.readlink(os.path.join(self.proto, found))
             self.emit(found, "s %s=%s" % (found, target))
@@ -230,6 +266,7 @@ def main():
                 if len(line.split()) < 2:
                     sys.exit("%s: bad manifest line: %s" % (name, line))
                 m.entry(line)
+    m.prune_links()
 
     trees = []
     if args.kernel:
@@ -247,11 +284,15 @@ def main():
             f.write("# dropped: no candidate in %s\n" % args.proto)
             for line in m.dropped:
                 f.write("- %s\n" % line)
+            f.write("# collided: another entry has the same path\n")
+            for line in m.collided:
+                f.write("= %s\n" % line)
             f.write("# added from %s\n" % args.proto)
             for line in m.added:
                 f.write("+ %s\n" % line)
-    sys.stderr.write("arch_manifest: %d entries, %d dropped, %d added\n" %
-                     (len(m.order), len(m.dropped), len(m.added)))
+    sys.stderr.write("arch_manifest: %d entries, %d dropped, %d collided, "
+                     "%d added\n" % (len(m.order), len(m.dropped),
+                                     len(m.collided), len(m.added)))
 
 
 if __name__ == "__main__":

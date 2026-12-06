@@ -283,7 +283,7 @@ endif
 
 # Mapping needs the files in the proto area.
 ifeq ($(TARGET_MACH),aarch64)
-$(MPROTO)/live.manifest: 0-livesrc-stamp
+$(MPROTO)/live.manifest: 0-livesrc-stamp tools/arch_manifest
 endif
 
 $(MPROTO)/man.manifest: man/manifest | $(MPROTO)
@@ -291,14 +291,15 @@ $(MPROTO)/man.manifest: man/manifest | $(MPROTO)
 
 ifeq ($(TARGET_MACH),aarch64)
 $(MPROTO)/illumos.manifest: projects/illumos/manifest \
-    $(ILLUMOS_ARCH_MANIFEST) 0-illumos-stamp 0-drivers-stamp | $(MPROTO)
+    $(ILLUMOS_ARCH_MANIFEST) 0-illumos-stamp 0-drivers-stamp \
+    tools/arch_manifest | $(MPROTO)
 	mkdir -p $(ROOT)/log
 	$(ARCH_MANIFEST) -k -r $(ROOT)/log/illumos.manifest.dropped \
 	    projects/illumos/manifest $(ILLUMOS_ARCH_MANIFEST) > $@.tmp
 	mv $@.tmp $@
 
 $(BOOT_MPROTO)/illumos.manifest: projects/illumos/boot.manifest \
-    0-illumos-stamp | $(BOOT_MPROTO)
+    0-illumos-stamp tools/arch_manifest | $(BOOT_MPROTO)
 	mkdir -p $(ROOT)/log
 	$(ARCH_MANIFEST) -b -r $(ROOT)/log/boot.manifest.dropped \
 	    projects/illumos/boot.manifest > $@.tmp
