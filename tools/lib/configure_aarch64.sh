@@ -65,10 +65,10 @@ function aarch64_check_host
 	[[ -d "$AARCH64_BOOTSTRAP/usr/include" ]] || \
 	    fatal "$AARCH64_BOOTSTRAP does not look like an image root"
 	AARCH64_SYSROOT=$conf_root/proto.strap
-	[[ -f "$AARCH64_BHYVE_ROM" ]] || \
-	    fatal "no bhyve boot ROM at $AARCH64_BHYVE_ROM"
-	[[ -f "$AARCH64_BHYVE_UEFI_ROM" ]] || \
-	    fatal "no bhyve UEFI ROM at $AARCH64_BHYVE_UEFI_ROM"
+	for v in AARCH64_BHYVE_ROM AARCH64_BHYVE_UEFI_ROM; do
+		[[ "${!v}" == /* && -f "${!v}" ]] || \
+		    fatal "$v must be the absolute path of a file"
+	done
 	[[ -x "$RUST_ROOT/bin/cargo" && -x "$RUST_ROOT/bin/rustc" ]] || \
 	    fatal "no cargo and rustc in $RUST_ROOT/bin"
 	[[ -d "$RUST_ROOT/lib/rustlib/src/rust/library" ]] || \

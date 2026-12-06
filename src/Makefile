@@ -366,14 +366,10 @@ install: all $(SUBDIRS)
 	mv $(NOMKNOD_ROOT64)/$(NOMKNOD_64) $(NOMKNOD_ROOT64)/$(NOMKNOD_SO)
 	mkdir -p $(DESTDIR)/usr/share/bhyve
 	cp $(BHYVE_TARGETS) $(DESTDIR)/usr/share/bhyve
-	if [[ -n "$(AARCH64_BHYVE_ROM)" ]]; then \
-		cp -f $(AARCH64_BHYVE_ROM) \
-		    $(DESTDIR)/usr/share/bhyve/uboot-rom.bin; \
-	fi
-	if [[ -n "$(AARCH64_BHYVE_UEFI_ROM)" ]]; then \
-		cp -f $(AARCH64_BHYVE_UEFI_ROM) \
-		    $(DESTDIR)/usr/share/bhyve/uefi-rom.bin; \
-	fi
+ifeq ($(TARGET_MACH),aarch64)
+	cp -f $(AARCH64_BHYVE_ROM) $(DESTDIR)/usr/share/bhyve/uboot-rom.bin
+	cp -f $(AARCH64_BHYVE_UEFI_ROM) $(DESTDIR)/usr/share/bhyve/uefi-rom.bin
+endif
 	sed -e "s/%%YEAR%%/$$(date +%Y)/1" $(ETC_COPYRIGHT_TARGET) \
 		> $(DESTDIR)/$(ETC_COPYRIGHT_TARGET)
 

@@ -274,6 +274,11 @@ mancheck: manifest mancheck.conf $(MANCHECK)
 $(MPROTO) $(BOOT_MPROTO):
 	mkdir -p $@
 
+ifeq ($(TARGET_MACH),aarch64)
+$(MPROTO)/live.manifest: src/manifest.aarch64
+0-livesrc-stamp: $(AARCH64_BHYVE_ROM) $(AARCH64_BHYVE_UEFI_ROM)
+endif
+
 $(MPROTO)/live.manifest: src/manifest | $(MPROTO)
 	gmake DESTDIR=$(MPROTO) DESTNAME=live.manifest \
 	    -C src manifest
