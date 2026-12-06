@@ -44,6 +44,11 @@ import sys
 FILES = ("name_to_major", "driver_aliases", "minor_perm", "driver_classes",
          "device_policy", "extra_privs")
 
+# Where each file is installed, under the proto area.
+DEST = {f: "etc/" + f for f in FILES}
+DEST["device_policy"] = "etc/security/device_policy"
+DEST["extra_privs"] = "etc/security/extra_privs"
+
 
 def mog_defines(mach):
     defs = {
@@ -140,6 +145,8 @@ def driver_lines(attrs):
         elif key == "perms":
             minor, rest = val.split(None, 1)
             out["minor_perm"].append("%s:%s %s" % (name, minor, rest))
+        elif key == "clone_perms":
+            out["minor_perm"].append("clone:%s" % val)
         elif key == "class":
             out["driver_classes"].append("%s\t%s" % (name, val))
         elif key == "policy":
@@ -165,6 +172,9 @@ def main():
     base_dir = os.path.join(args.src, "uts", args.mach, "os")
     x86_dir = os.path.join(args.src, "uts", "intel", "os")
     base = {f: read_lines(os.path.join(base_dir, f)) for f in FILES}
+    if not base["extra_privs"]:
+        base["extra_privs"] = read_lines(os.path.join(
+            args.src, "cmd", "modload", "extra_privs"))
     x86 = {f: entries(read_lines(os.path.join(x86_dir, f))) for f in FILES}
 
     known = {n for n, _ in entries(base["name_to_major"])}
@@ -183,6 +193,10 @@ def main():
             continue
         for f, lines in driver_lines(attrs).items():
             added[f] += lines
+        # SmartOS adds aliases that the actions lack.
+        added["driver_aliases"] += [
+            '%s "%s"' % (name, l.split(None, 1)[1].strip().strip('"'))
+            for n, l in x86["driver_aliases"] if n == name]
         new_names.append(name)
 
     # Drivers registered only in the x86 files.
@@ -204,10 +218,9 @@ def main():
         majors.add(major)
         added["name_to_major"].append("%s %d" % (name, major))
 
-    etc = os.path.join(args.proto, "etc")
     for f in FILES:
         lines = base[f] + sorted(set(added[f]))
-        path = os.path.join(etc, f)
+        path = os.path.join(args.proto, DEST[f])
         with open(path + ".tmp", "w") as out:
             out.write("\n".join(lines) + "\n")
         os.chmod(path + ".tmp", 0o644)
