@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2010 Joyent Inc., All rights reserved.
+ * Copyright 2026 Edgecast Cloud LLC.
  *
  * Prints system parameters from libdevinfo
  *
@@ -155,18 +156,18 @@ prt_prop(di_prop_t prop)
     printf("\n");
 }
 
-int
-prt_node(di_node_t node, void *arg)
+/*
+ * Boot parameters are properties of the root node, which is named for the
+ * platform ("i86pc", "ARMH,sbbr", ...).
+ */
+void
+prt_node(di_node_t node)
 {
     di_prop_t prop = DI_PROP_NIL;
 
-    if (strcmp(di_node_name(node), "i86pc") == 0) {
-        while ((prop = di_prop_next(node, prop)) != DI_PROP_NIL) {
-            prt_prop(prop);
-        }
-        return (DI_WALK_TERMINATE);
+    while ((prop = di_prop_next(node, prop)) != DI_PROP_NIL) {
+        prt_prop(prop);
     }
-    return (DI_WALK_CONTINUE);
 }
 
 /*
@@ -221,12 +222,12 @@ main()
         raw_cat(fd);
         close(fd);
     } else {
-        root_node = di_init("/", (DINFOSUBTREE | DINFOPROP));
+        root_node = di_init("/", DINFOPROP);
         if (root_node == DI_NODE_NIL) {
             fprintf(stderr, "di_init() failed\n");
             exit(1);
         }
-        di_walk_node(root_node, DI_WALK_CLDFIRST, NULL, prt_node);
+        prt_node(root_node);
         di_fini(root_node);
     }
 
