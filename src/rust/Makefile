@@ -52,7 +52,7 @@ CARGO_ENV = \
 	CFLAGS_aarch64_unknown_illumos="--sysroot=$(AARCH64_SYSROOT)" \
 	AR_aarch64_unknown_illumos="$(AARCH64_CROSS)/bin/$(AARCH64_TRIPLE)-ar"
 
-$(CRT_DIR)/%.o:
+$(CRT_DIR)/%.o: $(AARCH64_CC)
 	mkdir -p $(@D)
 	$(AARCH64_OBJCOPY) \
 	    --set-section-flags .eh_frame=contents,alloc,load,data \
