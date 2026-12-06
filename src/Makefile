@@ -11,6 +11,7 @@
 
 #
 # Copyright 2019 Joyent, Inc.
+# Copyright 2026 Edgecast Cloud LLC.
 #
 
 BASE =		$(CURDIR)
@@ -131,9 +132,17 @@ NOMKNOD_FLAGS =		-nostdlib $(PIC_FLAGS) $(SHARED_FLAGS) \
 
 $(NOMKNOD_32) :		CFLAGS += $(NOMKNOD_FLAGS)
 $(NOMKNOD_64) :		CFLAGS += $(NOMKNOD_FLAGS)
-NOMKNOD_TARGS =		$(NOMKNOD_32) $(NOMKNOD_64)
 NOMKNOD_ROOT =		$(DESTDIR)/usr/img/lib
+ifeq ($(TARGET_MACH),aarch64)
+# 64-bit only, in the primary directory, with lib/64 pointing at it.
+NOMKNOD_TARGS =		$(NOMKNOD_64)
+NOMKNOD_ROOT64 =	$(NOMKNOD_ROOT)
+NOMKNOD_LINK64 =	.
+else
+NOMKNOD_TARGS =		$(NOMKNOD_32) $(NOMKNOD_64)
 NOMKNOD_ROOT64 =	$(DESTDIR)/usr/img/lib/amd64
+NOMKNOD_LINK64 =	$(NOMKNOD_ROOT64)
+endif
 
 CLEANFILES +=		$(NOMKNOD_TARGS)
 
@@ -143,8 +152,6 @@ BUILT_TARGETS = \
 	disk_size \
 	fssstat \
 	fswatcher \
-	nomknod.so.32 \
-	nomknod.so.64 \
 	piadm \
 	removable_disk \
 	sysevent \
@@ -153,8 +160,7 @@ BUILT_TARGETS = \
 	zfs_recv \
 	zfs_send \
 	zonememstat \
-	zonemon \
-	$(NOMKNOD_TARGS)
+	zonemon
 
 USRBIN_TARGETS = \
 	bootparams \
@@ -165,6 +171,7 @@ USRBIN_TARGETS = \
 	sysinfo
 
 TARGETS = $(BUILT_TARGETS) \
+	$(NOMKNOD_TARGS) \
 	$(USRBIN_TARGETS)
 
 BUILT_USR_LIB_TARGETS = \
@@ -203,12 +210,18 @@ ETC_TARGETS = \
 
 ETC_COPYRIGHT_TARGET = etc/notices/COPYRIGHT
 
+# The bhyve firmware images are x86 code.
+ifeq ($(TARGET_MACH),aarch64)
+BHYVE_TARGETS = \
+	bhyve/README
+else
 BHYVE_TARGETS = \
 	bhyve/uefi-csm-rom.bin \
 	bhyve/uefi-rom.bin \
 	bhyve/README
+endif
 
-CLEANFILES += $(NOMKNOD_TARGETS) $(BUILT_TARGETS) \
+CLEANFILES += $(NOMKNOD_TARGS) $(BUILT_TARGETS) \
     $(BUILT_SMARTDC_TARGETS) $(BUILT_SMARTDC_LIB_TARGETS)
 
 #
@@ -235,8 +248,18 @@ $(SUBDIRS): FRC
 # binaries out of $(RUST_RELEASE_DIR).
 #
 .PHONY: rust rust_check rust_clean
+RUST_DEFS = \
+	CARGO=$(CARGO) \
+	CARGO_TARGET=$(CARGO_TARGET) \
+	RUSTC=$(RUSTC) \
+	NATIVE_CC=$(NATIVE_CC) \
+	AARCH64_CROSS=$(AARCH64_CROSS) \
+	AARCH64_TRIPLE=$(AARCH64_TRIPLE) \
+	AARCH64_SYSROOT=$(AARCH64_SYSROOT) \
+	DESTDIR=$(DESTDIR)
+
 rust: FRC
-	$(MAKE) -C rust all
+	$(MAKE) -C rust $(RUST_DEFS) all
 
 rust_check: FRC
 	$(MAKE) -C rust check
@@ -332,10 +355,12 @@ install: all $(SUBDIRS)
 	/usr/sbin/install -f $(SYSINFO_MOD_DIR) -m 0555 sysinfo_mod.so
 	mkdir -p $(NOMKNOD_ROOT) $(NOMKNOD_ROOT64)
 	rm -f $(DESTDIR)/usr/img/lib/64
-	ln -s $(NOMKNOD_ROOT64) $(NOMKNOD_ROOT)/64
+	ln -s $(NOMKNOD_LINK64) $(NOMKNOD_ROOT)/64
 	rm -f $(NOMKNOD_ROOT)/$(NOMKNOD_SO) $(NOMKNOD_ROOT64)/$(NOMKNOD_SO)
-	/usr/sbin/install -f $(NOMKNOD_ROOT) -m 0555 $(NOMKNOD_32)
-	mv $(NOMKNOD_ROOT)/$(NOMKNOD_32) $(NOMKNOD_ROOT)/$(NOMKNOD_SO)
+	if [[ -f $(NOMKNOD_32) ]]; then \
+		/usr/sbin/install -f $(NOMKNOD_ROOT) -m 0555 $(NOMKNOD_32) && \
+		mv $(NOMKNOD_ROOT)/$(NOMKNOD_32) $(NOMKNOD_ROOT)/$(NOMKNOD_SO); \
+	fi
 	/usr/sbin/install -f $(NOMKNOD_ROOT64) -m 0555 $(NOMKNOD_64)
 	mv $(NOMKNOD_ROOT64)/$(NOMKNOD_64) $(NOMKNOD_ROOT64)/$(NOMKNOD_SO)
 	mkdir -p $(DESTDIR)/usr/share/bhyve

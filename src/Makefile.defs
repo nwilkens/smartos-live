@@ -20,6 +20,7 @@
 #
 # Copyright 2020 Joyent, Inc.
 # Copyright 2022 MNX Cloud, Inc.
+# Copyright 2026 Edgecast Cloud LLC.
 #
 
 #
@@ -48,8 +49,25 @@ endif
 MAX_JOBS ?=	128
 PARALLEL =	-j$(MAX_JOBS)
 CSTYLE =	$(BASE)/../tools/cstyle
+
+#
+# aarch64 is cross compiled and 64-bit only, so the 32-bit and 64-bit
+# compilation macros below both produce 64-bit objects there.
+#
+TARGET_MACH ?=	i386
+ifeq ($(TARGET_MACH),aarch64)
+GCC =		$(AARCH64_CROSS)/bin/$(AARCH64_TRIPLE)-gcc \
+		    --sysroot=$(AARCH64_SYSROOT)
+GXX =		$(AARCH64_CROSS)/bin/$(AARCH64_TRIPLE)-g++ \
+		    --sysroot=$(AARCH64_SYSROOT)
+CCBITS32 =
+CCBITS64 =
+else
 GCC =		$(NATIVEDIR)/usr/bin/gcc
 GXX =		$(NATIVEDIR)/usr/bin/g++
+CCBITS32 =	-m32
+CCBITS64 =	-m64
+endif
 
 CTFBINDIR =	$(ILLUMOS_SRC)/tools/proto/root_i386-nd/opt/onbld/bin/i386
 CTFMERGE =	$(CTFBINDIR)/ctfmerge
@@ -67,8 +85,17 @@ LDFLAGS =	$(SYSLIBDIRS:%=-L$(DESTDIR)/%) -Wl,-zassert-deflib \
 # provides cargo; the workspace vendors its crates so the build is offline.
 # RUST_RELEASE_DIR is where the install step picks up the compiled binaries.
 #
+ifdef RUST_ROOT
+CARGO =		$(RUST_ROOT)/bin/cargo
+RUSTC =		$(RUST_ROOT)/bin/rustc
+else
 CARGO ?=	cargo
+endif
+ifeq ($(TARGET_MACH),aarch64)
+CARGO_TARGET =	aarch64-unknown-illumos
+else
 CARGO_TARGET =	x86_64-unknown-illumos
+endif
 RUST_RELEASE_DIR =	$(BASE)/rust/target/$(CARGO_TARGET)/release
 
 DEBUG_FLAGS =	-g
@@ -96,11 +123,11 @@ DOCKER_DIR =	$(BASE)/dockerinit
 INSTALL_PROG =	mkdir -p $(@D) && rm -f $@ && cp $^ $@ && \
 		chmod 755 $@ && touch $@
 
-COMPILE32.c =	$(GCC) -m32 $(CPPFLAGS) $(CFLAGS) -o $@ -c
-LINK32.c =	$(GCC) -m32 $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@
+COMPILE32.c =	$(GCC) $(CCBITS32) $(CPPFLAGS) $(CFLAGS) -o $@ -c
+LINK32.c =	$(GCC) $(CCBITS32) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@
 
-COMPILE64.c =	$(GCC) -m64 $(CPPFLAGS) $(CFLAGS) -o $@ -c
-LINK64.c =	$(GCC) -m64 $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@
+COMPILE64.c =	$(GCC) $(CCBITS64) $(CPPFLAGS) $(CFLAGS) -o $@ -c
+LINK64.c =	$(GCC) $(CCBITS64) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@
 
 MDATA_OBJS = \
 		mdata_dynstr.o \
