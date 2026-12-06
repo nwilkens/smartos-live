@@ -37,6 +37,11 @@ export PATH
 pool=zones
 ramdisk=zonespool
 size=$1
+dir=
+timer=
+created=
+
+[[ $(zonename) == global ]] || { echo "global zone only" >&2; exit 1; }
 
 function bootparam
 {
@@ -77,8 +82,26 @@ for addr in $(dladm show-phys -pmo address | sed 's/\\//g'); do
 done
 [[ -n $found ]] || { echo "admin NIC $nic not found" >&2; exit 1; }
 
+#
+# On failure, leave no pool behind: fs-joyent sets up only when there is none.
+#
+function cleanup
+{
+	local status=$?
+
+	set +o errexit
+	[[ -n $timer ]] && kill $timer 2>/dev/null
+	[[ -n $dir ]] && rm -rf "$dir"
+	if (( status != 0 )) && [[ -n $created ]]; then
+		umount /usbkey 2>/dev/null
+		zpool destroy -f $pool 2>/dev/null
+		ramdiskadm -d $ramdisk 2>/dev/null
+	fi
+	return $status
+}
+trap cleanup EXIT
+
 dir=$(mktemp -d)
-trap 'rm -rf "$dir"' EXIT
 pw=$(od -An -tx1 -N18 /dev/urandom | tr -d ' \n')
 cat >$dir/answers.json <<EOF
 {
@@ -101,6 +124,7 @@ cat >$dir/answers.json <<EOF
 }
 EOF
 
+created=1
 ramdiskadm -a $ramdisk $size
 zpool create -f -O atime=off $pool /dev/ramdisk/$ramdisk
 
@@ -123,6 +147,7 @@ setup=$!
 timer=$!
 wait $setup || { echo "setup failed" >&2; exit 1; }
 kill $timer
+timer=
 [[ -f /usbkey/config ]] || { echo "setup wrote no config" >&2; exit 1; }
 
 mkdir -p /usbkey/config.inc
