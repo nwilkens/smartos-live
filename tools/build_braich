@@ -209,9 +209,12 @@ def main():
             os.makedirs(dst, exist_ok=True)
             pkg_dirs[path] = (mode, owner, group)
             continue
+        if kind in ("file", "hardlink") and os.path.islink(src):
+            sys.exit("build_braich: %s is a link in the image" % path)
         if kind == "file" and args.replace:
             alt = os.path.join(args.replace, path)
-            if os.path.isfile(alt) and not os.path.islink(alt):
+            if os.path.isfile(alt) and not os.path.islink(alt) and \
+                    inside(args.replace, alt):
                 src = alt
                 replaced.add(path)
         if kind == "hardlink":
