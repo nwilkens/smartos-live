@@ -1464,8 +1464,8 @@ mv $tmp_config /usbkey/config || fatal "failed to persist configuration"
 
 # set the root password
 set +o xtrace
-root_shadow=$(/usr/lib/cryptpass "$root_shadow")
-[[ -n $root_shadow ]] || fatal "failed to hash the root password"
+root_shadow=$(/usr/lib/cryptpass "$root_shadow") && [[ -n $root_shadow ]] ||
+    fatal "failed to hash the root password"
 sed -e "s|^root:[^\:]*:|root:${root_shadow}:|" /etc/shadow > /usbkey/shadow \
       && chmod 400 /usbkey/shadow
 [[ $? -eq 0 ]] || fatal "failed to preserve root pasword"
