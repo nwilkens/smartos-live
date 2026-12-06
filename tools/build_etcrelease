@@ -187,8 +187,9 @@ fi
 get_status "$ber_wsroot" smartos-live
 get_status "$ber_wsroot/projects/illumos" illumos-joyent
 # aarch64 builds take third-party software from packages instead.
-[[ -d "$ber_wsroot/projects/illumos-extra" ]] &&
-    get_status "$ber_wsroot/projects/illumos-extra" illumos-extra
+if [[ $ber_arch == x86_64 || -d "$ber_wsroot/projects/illumos-extra" ]]; then
+	get_status "$ber_wsroot/projects/illumos-extra" illumos-extra
+fi
 for d in $ber_wsroot/projects/local/*; do
 	get_status $d $(basename $d)
 done

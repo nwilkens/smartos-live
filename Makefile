@@ -41,6 +41,7 @@ TESTS_PROTO =	$(ROOT)/proto.tests
 # NATIVE_CC and the cross toolchain in build.env.
 #
 TARGET_MACH ?=	i386
+export TARGET_MACH
 
 # On Darwin/OS X we support running 'make check'
 ifeq ($(shell uname -s),Darwin)
@@ -200,8 +201,7 @@ world: 0-preflight-stamp 0-strap-stamp 0-illumos-stamp 0-extra-stamp \
 live: world manifest boot $(TOOLS_TARGETS) $(MANCF_FILE) mancheck
 	@echo $(SUBDIR_MANIFESTS)
 	mkdir -p ${ROOT}/log
-	TARGET_MACH=$(TARGET_MACH) \
-	    ./tools/build_live -m $(ROOT)/$(MANIFEST) -o $(ROOT)/output \
+	./tools/build_live -m $(ROOT)/$(MANIFEST) -o $(ROOT)/output \
 	    $(PLATFORM_PASSWORD_OPT) $(ROOT)/proto
 
 boot: $(BOOT_TARBALL)
@@ -428,8 +428,7 @@ $(STAMPFILE):
 	@if [[ "$(ILLUMOS_CLOBBER)" = "yes" ]]; then \
 		(cd $(ROOT) && MAX_JOBS=$(MAX_JOBS) ./tools/clobber_illumos) \
 	fi
-	(cd $(ROOT) && MAX_JOBS=$(MAX_JOBS) TARGET_MACH=$(TARGET_MACH) \
-	    ./tools/build_illumos)
+	(cd $(ROOT) && MAX_JOBS=$(MAX_JOBS) ./tools/build_illumos)
 	touch $@
 
 FORCEARG_yes=-f
@@ -572,7 +571,7 @@ iso: live
 	./tools/build_boot_image -I -r $(ROOT)
 
 usb: live
-	TARGET_MACH=$(TARGET_MACH) ./tools/build_boot_image -r $(ROOT)
+	./tools/build_boot_image -r $(ROOT)
 
 #
 # Targets and macros to create Triton manifests and publish build artifacts.

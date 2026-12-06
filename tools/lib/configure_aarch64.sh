@@ -49,6 +49,9 @@ function aarch64_check_host
 
 	for v in AARCH64_CROSS AARCH64_SYSROOT BRAICH_REPO RUST_ROOT; do
 		[[ -n "${!v}" ]] || fatal "$v must be set in configure-build"
+		# build.env holds these as make variables, unquoted.
+		[[ "${!v}" != *[[:space:]]* ]] || \
+		    fatal "$v must not contain white space"
 	done
 
 	[[ -x "$AARCH64_CROSS/bin/$AARCH64_TRIPLE-gcc" ]] || \

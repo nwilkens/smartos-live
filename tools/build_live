@@ -521,6 +521,8 @@ function bi_file_fixups
 	# Each platform directory with a kernel has its own unix (aarch64
 	# builds one for ACPI systems and one for the generic platform).
 	#
+	kernel_src="$bi_mnt_root/platform/$bi_plat/kernel/$bi_isa/unix"
+	[[ -f $kernel_src ]] || fail "no kernel at \"$kernel_src\""
 	for kernel_src in "$bi_mnt_root"/platform/*/kernel/$bi_isa/unix; do
 		[[ -f $kernel_src ]] || continue
 		plat=${kernel_src#$bi_mnt_root/platform/}
@@ -594,7 +596,7 @@ function bi_file_fixups
 	local fl_tarfile="$bi_tmpdir/usr_underfiles.tar"
 
 	# The aarch64 build does not deliver "[" as a file.
-	[[ -e "$bi_mnt_usr/bin/[" ]] && underfiles+=( "bin/[" )
+	[[ $bi_mach == i386 ]] && underfiles+=( "bin/[" )
 
 	if ! (cd "$bi_mnt_usr" && /usr/bin/tar cbf 512 "$fl_tarfile" \
 	    "${underfiles[@]}"); then

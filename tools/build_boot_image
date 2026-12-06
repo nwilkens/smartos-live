@@ -393,6 +393,12 @@ unalias -a
 [[ $bi_proforma_only == 1 ]] && [[ $bi_make_iso == 1 ]] && \
     usage "-p and -I are mutually exclusive"
 
+if [[ $bi_mach == aarch64 ]]; then
+	[[ $bi_make_iso == 1 ]] && usage "-I is not supported on aarch64"
+	[[ $bi_console == text ]] || \
+	    usage "-c is not supported on aarch64; the console is the firmware's"
+fi
+
 [[ $bi_mach != i386 ]] && [[ $bi_proforma_only == 1 || $bi_make_iso == 1 ]] \
     && usage "only USB images are built for $bi_mach"
 
