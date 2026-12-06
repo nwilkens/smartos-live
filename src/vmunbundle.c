@@ -10,6 +10,7 @@
  *
  * Copyright (c) 2019, Joyent, Inc.
  * Copyright 2024 MNX Cloud, Inc.
+ * Copyright 2026 Edgecast Cloud LLC.
  */
 
 #include <errno.h>
@@ -174,7 +175,7 @@ get_header(int fd, header_t *header, int fallback_to_raw)
                     fprintf(stderr, "EOF while reading header.\n");
                     return (-1);
                 } else if (nread < 1) {
-                    fprintf(stderr, "Error %d while reading header.\n", nread);
+                    fprintf(stderr, "Error %zd while reading header.\n", nread);
                     return (-1);
                 } else if ((size_t) nread != offset) {
                     fprintf(
@@ -272,11 +273,11 @@ get_header(int fd, header_t *header, int fallback_to_raw)
             while ((nread = read_bytes(fd, (char *)data,
                 VMBUNDLE_HEADER_SIZE)) > 0) {
 
-                fprintf(stderr, "got %d bytes\n", nread);
+                fprintf(stderr, "got %zd bytes\n", nread);
                 (void) write_bytes(1, data, nread);
             }
             if (nread < 0) {
-                fprintf(stderr, "Error %d reading raw data\n", nread);
+                fprintf(stderr, "Error %zd reading raw data\n", nread);
                 return (-1);
             }
             return (-2);
@@ -305,7 +306,7 @@ read_json(header_t header)
         fprintf(stderr, "EOF reading JSON\n");
         exit(1);
     } else if (nread < 0) {
-        fprintf(stderr, "Error %d reading JSON\n", nread);
+        fprintf(stderr, "Error %zd reading JSON\n", nread);
         exit(1);
     } else if ((size_t) nread != header.padded_size) {
         fprintf(stderr, "JSON truncated: %zu of %zu bytes\n", nread,
@@ -366,7 +367,7 @@ main(int argc, char *argv[])
         exit(1);
     }
 
-    fprintf(stderr, "Version: %zu\n", header.version);
+    fprintf(stderr, "Version: %u\n", header.version);
     fprintf(stderr, "Name: [%s]\n", header.name);
     fprintf(stderr, "Size: %zu\n", header.size);
     fprintf(stderr, "Padded Size: %zu\n", header.padded_size);

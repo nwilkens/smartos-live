@@ -21,6 +21,7 @@
  * CDDL HEADER END
  *
  * Copyright 2017 Joyent, Inc.
+ * Copyright 2026 Edgecast Cloud LLC.
  *
  */
 
@@ -237,7 +238,7 @@ sysevc_register(const char *channel, const char *class)
 	if (sysevent_evc_bind(channel, &ch, 0) != 0)
 		err(1, "sysevent_evc_bind");
 
-	snprintf(subid, sizeof (subid), "sysevent-%ld", getpid());
+	snprintf(subid, sizeof (subid), "sysevent-%d", (int)getpid());
 	if (sysevent_evc_subscribe(ch, subid, class, sysevc_handler,
 	    (void *)channel, 0) != 0)
 		err(2, "sysevent_evc_subscribe");
