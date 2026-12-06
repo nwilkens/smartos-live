@@ -253,7 +253,7 @@ install: all $(SUBDIRS)
 	# Rust replaces the Node json/disklayout/mkzpool tools in /usr/bin.
 	# (sysinfo stays a shell script; it calls the now-Rust /usr/bin/json.)
 	for tool in json disklayout mkzpool; do \
-		cp $(RUST_RELEASE_DIR)/$$tool $(DESTDIR)/usr/bin/$$tool; \
+		cp -f $(RUST_RELEASE_DIR)/$$tool $(DESTDIR)/usr/bin/$$tool; \
 		chmod 0555 $(DESTDIR)/usr/bin/$$tool; \
 	done
 	mkdir -p $(DESTDIR)/usr/sbin
@@ -266,7 +266,7 @@ install: all $(SUBDIRS)
 	mkdir -p $(DESTDIR)/smartdc/lib
 	cp -p $(SMARTDC_LIB_TARGETS) $(DESTDIR)/smartdc/lib
 	# Rust replaces the Node ntp_config tool.
-	cp $(RUST_RELEASE_DIR)/ntp_config $(DESTDIR)/smartdc/lib/ntp_config
+	cp -f $(RUST_RELEASE_DIR)/ntp_config $(DESTDIR)/smartdc/lib/ntp_config
 	chmod 0555 $(DESTDIR)/smartdc/lib/ntp_config
 	mkdir -p $(DESTDIR)/etc/ssh $(DESTDIR)/etc/notices $(DESTDIR)/etc/dhcp
 	for file in $(ETC_TARGETS); do \
@@ -280,12 +280,12 @@ install: all $(SUBDIRS)
 	cp fswatcher $(DESTDIR)/usr/vm/sbin/fswatcher
 	cp dockerinit/build/dockerinit $(DESTDIR)/usr/vm/sbin/dockerinit
 	cp dockerinit/build/dockerexec $(DESTDIR)/usr/vm/sbin/dockerexec
-	cp $(RUST_RELEASE_DIR)/zoneevent $(DESTDIR)/usr/vm/sbin/zoneevent
+	cp -f $(RUST_RELEASE_DIR)/zoneevent $(DESTDIR)/usr/vm/sbin/zoneevent
 	chmod 0555 $(DESTDIR)/usr/vm/sbin/zoneevent
 	cp zfs_send $(DESTDIR)/usr/vm/sbin/zfs_send
 	cp zfs_recv $(DESTDIR)/usr/vm/sbin/zfs_recv
 	cp vmunbundle $(DESTDIR)/usr/vm/sbin/vmunbundle
-	cp $(RUST_RELEASE_DIR)/filewait $(DESTDIR)/usr/vm/sbin/filewait
+	cp -f $(RUST_RELEASE_DIR)/filewait $(DESTDIR)/usr/vm/sbin/filewait
 	chmod 0555 $(DESTDIR)/usr/vm/sbin/filewait
 	mkdir -p $(DESTDIR)/lib/svc/manifest/system
 	cp vm/smf/system-vmadmd.xml \
@@ -296,11 +296,11 @@ install: all $(SUBDIRS)
 	    $(DESTDIR)/lib/svc/manifest/system/system-vminfod.xml
 	# Rust replaces the Node vm/sbin tools; the .js sources are gone.
 	for tool in vmadm vmadmd vminfo vminfod metadata add-userscript; do \
-		cp $(RUST_RELEASE_DIR)/$$tool $(DESTDIR)/usr/vm/sbin/$$tool; \
+		cp -f $(RUST_RELEASE_DIR)/$$tool $(DESTDIR)/usr/vm/sbin/$$tool; \
 		chmod 0555 $(DESTDIR)/usr/vm/sbin/$$tool; \
 	done
 	mkdir -p $(DESTDIR)/usr/bin
-	cp $(RUST_RELEASE_DIR)/bunyan $(DESTDIR)/usr/bin/bunyan
+	cp -f $(RUST_RELEASE_DIR)/bunyan $(DESTDIR)/usr/bin/bunyan
 	chmod 0555 $(DESTDIR)/usr/bin/bunyan
 	rm -rf $(DESTDIR)/usr/img
 	mkdir -m 0755 -p $(DESTDIR)/usr/img
@@ -312,18 +312,18 @@ install: all $(SUBDIRS)
 	mkdir -p $(DESTDIR)/usr/img/test
 	cp img/test/mk-custom-image img/test/try-custom-image \
 	    $(DESTDIR)/usr/img/test/
-	cp $(RUST_RELEASE_DIR)/imgadm $(DESTDIR)/usr/img/sbin/imgadm
+	cp -f $(RUST_RELEASE_DIR)/imgadm $(DESTDIR)/usr/img/sbin/imgadm
 	chmod 0555 $(DESTDIR)/usr/img/sbin/imgadm
 	rm -rf $(DESTDIR)/usr/fw
 	mkdir -m 0755 -p $(DESTDIR)/usr/fw
 	cp -PR fw/etc $(DESTDIR)/usr/fw/
 	# fwadm is now Rust; the old Node fw test suite no longer ships.
 	cp -PR fw/sbin $(DESTDIR)/usr/fw/
-	cp $(RUST_RELEASE_DIR)/fwadm $(DESTDIR)/usr/fw/sbin/fwadm
+	cp -f $(RUST_RELEASE_DIR)/fwadm $(DESTDIR)/usr/fw/sbin/fwadm
 	chmod 0555 $(DESTDIR)/usr/fw/sbin/fwadm
 	mkdir -m 0755 -p $(DESTDIR)/usr/lib/sdc
 	# Rust replaces the Node net-boot-config tool (same install path).
-	cp $(RUST_RELEASE_DIR)/net-boot-config $(DESTDIR)/usr/lib/sdc/net-boot-config
+	cp -f $(RUST_RELEASE_DIR)/net-boot-config $(DESTDIR)/usr/lib/sdc/net-boot-config
 	chmod 0555 $(DESTDIR)/usr/lib/sdc/net-boot-config
 	cd routeinfo && $(MAKE) install
 	cd lx_hook_postnet && $(MAKE) install
