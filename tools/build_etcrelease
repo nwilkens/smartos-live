@@ -13,7 +13,7 @@
 #
 # Copyright 2019 Joyent, Inc.
 # Copyright 2022 MNX Cloud, Inc.
-# Copyright 2025 Edgecast Cloud LLC.
+# Copyright 2026 Edgecast Cloud LLC.
 #
 
 #
@@ -30,7 +30,12 @@ ber_arg0=$(basename $0)
 ber_wsroot=$(cd "$(dirname "$0")/.." && pwd)
 ber_first=true
 
-ber_template="                     SmartOS %%VERSION%% x86_64
+case ${TARGET_MACH:-i386} in
+i386)	ber_arch=x86_64 ;;
+*)	ber_arch=$TARGET_MACH ;;
+esac
+
+ber_template="                     SmartOS %%VERSION%% %%ARCH%%
                     Copyright %%YEAR%% Edgecast Cloud LLC.
 
   Built with the following components:
@@ -42,6 +47,20 @@ function fatal
 	[[ -z "$msg" ]] && msg="failed"
 	printf '%s: %s\n' "$ber_arg0" "$msg" >&2
 	exit 1
+}
+
+#
+# Print JSON as "json -o json-4" does (JSON.stringify with an indent of 4).
+# Build hosts without pkgsrc have no json(1).
+#
+function json4
+{
+	if command -v json >/dev/null; then
+		json -o json-4
+	else
+		python3 -I -c 'import json, sys
+print(json.dumps(json.load(sys.stdin), indent=4, ensure_ascii=False))'
+	fi
 }
 
 function warn
@@ -72,7 +91,8 @@ function get_status
 	fi
 	printf '  '
 
-	if [[ ! -d .git ]]; then
+	# In a git worktree, .git is a file.
+	if [[ ! -e .git ]]; then
 		#
 		# This means that we have a local project that isn't a git
 		# directory.  Yay team. In this case we just give them a date
@@ -158,6 +178,7 @@ if [[ -n "$ber_version" ]]; then
 	ber_year=$(date +%Y)
 	ber_content=$(echo "$ber_template" | \
 	    sed -e "s,%%VERSION%%,$ber_version,g" \
+		-e "s,%%ARCH%%,$ber_arch,g" \
 		-e "s,%%YEAR%%,$ber_year,g");
 	printf '%s\n\n' "$ber_content"
 fi
@@ -165,11 +186,13 @@ fi
 ( printf '[\n'
 get_status "$ber_wsroot" smartos-live
 get_status "$ber_wsroot/projects/illumos" illumos-joyent
-get_status "$ber_wsroot/projects/illumos-extra" illumos-extra
+# aarch64 builds take third-party software from packages instead.
+[[ -d "$ber_wsroot/projects/illumos-extra" ]] &&
+    get_status "$ber_wsroot/projects/illumos-extra" illumos-extra
 for d in $ber_wsroot/projects/local/*; do
 	get_status $d $(basename $d)
 done
 
-printf '\n]\n' ) | json -o json-4
+printf '\n]\n' ) | json4
 
 exit 0
