@@ -13,7 +13,7 @@
 #
 # Copyright 2021 Joyent, Inc.
 # Copyright 2025 MNX Cloud, Inc.
-# Copyright 2025 Edgecast Cloud LLC.
+# Copyright 2026 Edgecast Cloud LLC.
 #
 
 #
@@ -72,6 +72,31 @@ bi_root_size=
 bi_root_pw=
 
 bi_log=
+
+#
+# Machine-specific names.  bi_plat and bi_isa name the platform and 64-bit
+# ISA directories, bi_ksh is the ksh93 that /usr/bin/sh points at, and
+# bi_under_ksh is the copy of it that early boot uses before /usr is mounted.
+#
+bi_mach=${TARGET_MACH:-i386}
+case $bi_mach in
+i386)
+	bi_plat=i86pc
+	bi_isa=amd64
+	bi_ksh=i86/ksh93
+	bi_under_ksh=bin/i86/ksh93
+	;;
+aarch64)
+	bi_plat=armv8
+	bi_isa=aarch64
+	bi_ksh=ksh93
+	bi_under_ksh=bin/ksh93
+	;;
+*)
+	printf 'unknown TARGET_MACH "%s"\n' "$bi_mach" >&2
+	exit 1
+	;;
+esac
 
 
 function usage
@@ -162,6 +187,9 @@ function bi_run_tzcheck
 function bi_run_ucodecheck
 {
 	local ucodecheck="$bi_wsroot/tools/ucodecheck/ucodecheck"
+
+	# Only x86 platforms carry CPU microcode.
+	[[ $bi_mach == i386 ]] || return 0
 
 	bi_emit_start 'Checking microcode files...'
 
@@ -265,6 +293,31 @@ function bi_copy_files
 	bi_emit_done
 }
 
+#
+# Every shared object the image's programs need must be in the image.  This
+# matters most for aarch64, whose manifests are mapped from x86 ones.
+#
+function bi_check_elf_deps
+{
+	local checker="$bi_wsroot/tools/check_elf_deps"
+	local report="$bi_wsroot/log/elf_deps.$bi_buildstamp.txt"
+
+	[[ $bi_mach == aarch64 ]] || return 0
+
+	bi_emit_start 'Checking shared object dependencies'
+
+	if ! python3 -I "$checker" -w "$bi_mnt_root" >"$report"; then
+		fail "could not check shared object dependencies"
+	fi
+	if [[ -s $report ]]; then
+		bi_emit_newline
+		printf 'Unresolved dependencies (%s):\n' "$report"
+		sed -e 's/^/| /' "$report"
+	fi
+
+	bi_emit_done
+}
+
 function bi_gen_whatis
 {
 	local tools_proto="$bi_wsroot/projects/illumos/usr/src/tools/proto"
@@ -335,9 +388,14 @@ function bi_create_password
 		#
 		# Generate a random root password.
 		# Use pwgen(1) from pkgsrc. Spell out path to it for now.
+		# Hosts without pkgsrc use 12 random bytes from openssl(1).
 		#
-		if ! cp_password=$(/opt/local/bin/pwgen -B -c -n 16 1) ||
-		    [[ -z $cp_password ]]; then
+		if [[ -x /opt/local/bin/pwgen ]]; then
+			cp_password=$(/opt/local/bin/pwgen -B -c -n 16 1)
+		else
+			cp_password=$(/usr/bin/openssl rand -base64 12)
+		fi
+		if [[ $? -ne 0 || -z $cp_password ]]; then
 			fail 'unable to generate root password.'
 		fi
 	else
@@ -454,14 +512,25 @@ function bi_ship_manifest
 
 function bi_file_fixups
 {
-	local kernel_src="$bi_mnt_root/platform/i86pc/kernel/amd64/unix"
+	local kernel_src kernel_dst plat
 
 	bi_emit_start 'Fixing shipped files'
 
-	if ! /usr/bin/mkdir -p "$(dirname "$bi_kernel")" ||
-	    ! /usr/bin/cp "$kernel_src" "$bi_kernel"; then
-		fail "could not copy the kernel"
-	fi
+	#
+	# Each platform directory with a kernel has its own unix (aarch64
+	# builds one for ACPI systems and one for the generic platform).
+	#
+	for kernel_src in "$bi_mnt_root"/platform/*/kernel/$bi_isa/unix; do
+		[[ -f $kernel_src ]] || continue
+		plat=${kernel_src#$bi_mnt_root/platform/}
+		plat=${plat%%/*}
+		kernel_dst="$bi_out_dir/$bi_prefix/$plat/kernel/$bi_isa/unix"
+		if ! /usr/bin/mkdir -p "$(dirname "$kernel_dst")" ||
+		    ! /usr/bin/cp "$kernel_src" "$kernel_dst"; then
+			fail "could not copy the kernel"
+		fi
+	done
+	[[ -f $bi_kernel ]] || fail "no kernel at \"$bi_kernel\""
 
 	#
 	# Need to ensure that several files in the image are empty
@@ -484,12 +553,11 @@ function bi_file_fixups
 	# extract it into the /usr directory underneath.
 	#
 	local -a underfiles=(
-		"bin/["
 		"bin/cat"
 		"bin/head"
-		"bin/i86/ksh93"
+		"$bi_under_ksh"
 		"bin/ls"
-		"kernel/sched/amd64/FSS"
+		"kernel/sched/$bi_isa/FSS"
 		"lib/fm/libfmevent.so"
 		"lib/fm/libfmevent.so.1"
 		"lib/fm/libtopo.so"
@@ -524,6 +592,9 @@ function bi_file_fixups
 	)
 	local fl_tarfile="$bi_tmpdir/usr_underfiles.tar"
 
+	# The aarch64 build does not deliver "[" as a file.
+	[[ -e "$bi_mnt_usr/bin/[" ]] && underfiles+=( "bin/[" )
+
 	if ! (cd "$bi_mnt_usr" && /usr/bin/tar cbf 512 "$fl_tarfile" \
 	    "${underfiles[@]}"); then
 		fail "could not copy files to put under /usr"
@@ -550,11 +621,11 @@ function bi_file_fixups
 	fi
 
 	#
-	# In our image, ksh93 is a hardlink to isaexec.  Rather than replicate
+	# On x86, ksh93 is a hardlink to isaexec.  Rather than replicate
 	# that arrangement in the root file system, we just symlink to the
-	# 32-bit binary directly.
+	# 32-bit binary directly.  aarch64 has only the one binary.
 	#
-	if ! pfexec /usr/bin/ln -s 'i86/ksh93' "$bi_mnt_root/usr/bin/sh"; then
+	if ! pfexec /usr/bin/ln -s "$bi_ksh" "$bi_mnt_root/usr/bin/sh"; then
 		fail "failed to create ksh93 symlink"
 	fi
 
@@ -638,8 +709,13 @@ function bi_platform_tar
 {
 	bi_emit_start 'Creating platform tar archive'
 
-	if ! (cd "$bi_out_dir" && gtar -zcf "$bi_prefix.tgz" \
-	    "$bi_prefix"); then
+	if command -v gtar >/dev/null; then
+		(cd "$bi_out_dir" && gtar -zcf "$bi_prefix.tgz" "$bi_prefix")
+	else
+		(cd "$bi_out_dir" && tar cf - "$bi_prefix" |
+		    gzip -c > "$bi_prefix.tgz")
+	fi
+	if [[ $? -ne 0 ]]; then
 		fail "could not create platform tar archive"
 	fi
 
@@ -791,7 +867,7 @@ bi_setup_work_dir
 #
 bi_file_root="$bi_tmpdir/root.image"
 bi_root_size=350000
-if strings "$bi_wsroot/proto/kernel/amd64/genunix" |
+if strings "$bi_wsroot/proto/kernel/$bi_isa/genunix" |
     grep "DEBUG enabled" >/dev/null; then
 	#
 	# Increase root size by 3M if we have a DEBUG kernel.
@@ -822,8 +898,8 @@ bi_create_ufs 14000 "$bi_lofi_usr" "$bi_mnt_usr" "/usr"
 #
 # Set up the output locations where build artefacts will be stored:
 #
-bi_archive="$bi_out_dir/$bi_prefix/i86pc/amd64/boot_archive"
-bi_kernel="$bi_out_dir/$bi_prefix/i86pc/kernel/amd64/unix"
+bi_archive="$bi_out_dir/$bi_prefix/$bi_plat/$bi_isa/boot_archive"
+bi_kernel="$bi_out_dir/$bi_prefix/$bi_plat/kernel/$bi_isa/unix"
 
 if ! mkdir -p "$(dirname "$bi_archive")" "$(dirname "$bi_kernel")"; then
 	fail "could not create build output directories"
@@ -833,6 +909,7 @@ fi
 # Assemble the boot_archive:
 #
 bi_copy_files
+bi_check_elf_deps
 bi_gen_whatis
 bi_smf_import
 bi_smf_seeds

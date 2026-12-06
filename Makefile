@@ -12,7 +12,7 @@
 #
 # Copyright 2022 Joyent, Inc.
 # Copyright 2025 MNX Cloud, Inc.
-# Copyright 2025 Edgecast Cloud LLC.
+# Copyright 2026 Edgecast Cloud LLC.
 #
 
 #
@@ -35,14 +35,26 @@ BOOT_PROTO =	$(ROOT)/proto.boot
 IMAGES_PROTO =	$(ROOT)/proto.images
 TESTS_PROTO =	$(ROOT)/proto.tests
 
+#
+# The machine the platform is built for.  i386 is a native build; aarch64 is
+# a cross build configured by "configure -a aarch64", which also sets
+# NATIVE_CC and the cross toolchain in build.env.
+#
+TARGET_MACH ?=	i386
+
 # On Darwin/OS X we support running 'make check'
 ifeq ($(shell uname -s),Darwin)
 PATH =		/bin:/usr/bin:/usr/sbin:/sbin:/opt/local/bin
 NATIVE_CC =	gcc
 else
 PATH =		/usr/bin:/usr/sbin:/sbin:/opt/local/bin
-NATIVE_CC =	/opt/local/bin/gcc
+NATIVE_CC ?=	/opt/local/bin/gcc
 endif
+
+PYTHON ?=	python2.7
+# Hosts without pkgsrc have only the illumos tar, which also reads "z".
+BOOT_TAR :=	$(if $(shell command -v gtar),gtar,tar)
+SORTER =	$(PYTHON) ./tools/sorter
 
 BUILD_PLATFORM := $(shell uname -v)
 
@@ -100,14 +112,35 @@ MANCF_FILE :=	$(ROOT)/proto/usr/share/man/man.cf
 WORLD_MANIFESTS := \
 	$(MPROTO)/illumos.manifest \
 	$(MPROTO)/live.manifest \
-	$(MPROTO)/man.manifest \
-	$(MPROTO)/illumos-extra.manifest
+	$(MPROTO)/man.manifest
 
 MANCHECK_CONFS := \
 	$(ROOT)/man/mancheck.conf \
 	$(ROOT)/projects/illumos/mancheck.conf \
-	$(ROOT)/projects/illumos-extra/mancheck.conf \
 	$(shell ls projects/local/*/mancheck.conf 2>/dev/null)
+
+#
+# On aarch64 the third-party userland comes from OmniOS braich packages
+# (tools/build_braich) instead of illumos-extra, and the illumos manifests,
+# which list x86 paths, are mapped to the aarch64 proto (tools/arch_manifest).
+#
+ifeq ($(TARGET_MACH),aarch64)
+WORLD_MANIFESTS +=	$(MPROTO)/braich.manifest
+BRAICH_PROTO =		$(ROOT)/proto.braich
+BRAICH_MANIFEST =	$(ROOT)/braich.manifest
+ARCH_MANIFEST =		$(PYTHON) -I ./tools/arch_manifest -m $(TARGET_MACH) \
+			    -p $(PROTO)
+# Entries for files that exist only on this machine.
+ILLUMOS_ARCH_MANIFEST =	$(wildcard projects/illumos/manifest.$(TARGET_MACH))
+CROSS_CC =		$(AARCH64_CROSS)/bin/$(AARCH64_TRIPLE)-gcc \
+			    --sysroot=$(AARCH64_SYSROOT) \
+			    -isystem $(PROTO)/usr/include \
+			    -L$(PROTO)/lib -L$(PROTO)/usr/lib
+LOCAL_DEFS =		CC="$(CROSS_CC)"
+else
+WORLD_MANIFESTS +=	$(MPROTO)/illumos-extra.manifest
+MANCHECK_CONFS +=	$(ROOT)/projects/illumos-extra/mancheck.conf
+endif
 
 BOOT_MANIFESTS := \
 	$(BOOT_MPROTO)/illumos.manifest
@@ -151,8 +184,12 @@ TOOLS_TARGETS = \
 	$(MANCHECK) \
 	$(MANCF) \
 	$(TZCHECK) \
-	$(UCODECHECK) \
 	tools/cryptpass
+
+# Microcode files exist only on x86.
+ifneq ($(TARGET_MACH),aarch64)
+TOOLS_TARGETS += $(UCODECHECK)
+endif
 
 world: 0-preflight-stamp 0-strap-stamp 0-illumos-stamp 0-extra-stamp \
 	0-livesrc-stamp 0-local-stamp 0-tools-stamp 0-devpro-stamp \
@@ -161,7 +198,8 @@ world: 0-preflight-stamp 0-strap-stamp 0-illumos-stamp 0-extra-stamp \
 live: world manifest boot $(TOOLS_TARGETS) $(MANCF_FILE) mancheck
 	@echo $(SUBDIR_MANIFESTS)
 	mkdir -p ${ROOT}/log
-	./tools/build_live -m $(ROOT)/$(MANIFEST) -o $(ROOT)/output \
+	TARGET_MACH=$(TARGET_MACH) \
+	    ./tools/build_live -m $(ROOT)/$(MANIFEST) -o $(ROOT)/output \
 	    $(PLATFORM_PASSWORD_OPT) $(ROOT)/proto
 
 boot: $(BOOT_TARBALL)
@@ -177,7 +215,7 @@ $(BOOT_TARBALL): world manifest
 	pfexec ./tools/builder/builder $(ROOT)/$(BOOT_MANIFEST) \
 	    $(BOOT_PROTO) $(ROOT)/proto
 	cp $(STAMPFILE) $(BOOT_PROTO)/etc/version/boot
-	(cd $(BOOT_PROTO) && pfexec gtar czf $(ROOT)/$@ .)
+	(cd $(BOOT_PROTO) && pfexec $(BOOT_TAR) czf $(ROOT)/$@ .)
 
 #
 # Create proforma images for use in assembling bootable USB device images.  The
@@ -235,15 +273,44 @@ $(MPROTO) $(BOOT_MPROTO):
 $(MPROTO)/live.manifest: src/manifest | $(MPROTO)
 	gmake DESTDIR=$(MPROTO) DESTNAME=live.manifest \
 	    -C src manifest
+ifeq ($(TARGET_MACH),aarch64)
+	mkdir -p $(ROOT)/log
+	$(ARCH_MANIFEST) -r $(ROOT)/log/live.manifest.dropped $@ > $@.tmp
+	mv $@.tmp $@
+endif
+
+# Mapping needs the files in the proto area.
+ifeq ($(TARGET_MACH),aarch64)
+$(MPROTO)/live.manifest: 0-livesrc-stamp
+endif
 
 $(MPROTO)/man.manifest: man/manifest | $(MPROTO)
 	cp man/manifest $@
 
+ifeq ($(TARGET_MACH),aarch64)
+$(MPROTO)/illumos.manifest: projects/illumos/manifest \
+    $(ILLUMOS_ARCH_MANIFEST) 0-illumos-stamp | $(MPROTO)
+	mkdir -p $(ROOT)/log
+	$(ARCH_MANIFEST) -k -r $(ROOT)/log/illumos.manifest.dropped \
+	    projects/illumos/manifest $(ILLUMOS_ARCH_MANIFEST) > $@.tmp
+	mv $@.tmp $@
+
+$(BOOT_MPROTO)/illumos.manifest: projects/illumos/boot.manifest \
+    0-illumos-stamp | $(BOOT_MPROTO)
+	mkdir -p $(ROOT)/log
+	$(ARCH_MANIFEST) -b -r $(ROOT)/log/boot.manifest.dropped \
+	    projects/illumos/boot.manifest > $@.tmp
+	mv $@.tmp $@
+
+$(MPROTO)/braich.manifest: 0-extra-stamp braich/manifest | $(MPROTO)
+	cat $(BRAICH_MANIFEST) braich/manifest > $@
+else
 $(MPROTO)/illumos.manifest: projects/illumos/manifest | $(MPROTO)
 	cp projects/illumos/manifest $(MPROTO)/illumos.manifest
 
 $(BOOT_MPROTO)/illumos.manifest: projects/illumos/manifest | $(BOOT_MPROTO)
 	cp projects/illumos/boot.manifest $(BOOT_MPROTO)/illumos.manifest
+endif
 
 $(MPROTO)/illumos-extra.manifest: 0-extra-stamp \
     projects/illumos-extra/manifest | $(MPROTO)
@@ -262,11 +329,11 @@ $(MPROTO)/%.sd.manifest: projects/local/%/Makefile projects/local/%/manifest
 
 $(MANIFEST): $(WORLD_MANIFESTS) $(SUBDIR_MANIFESTS)
 	-rm -f $@
-	./tools/build_manifest $(MPROTO) | ./tools/sorter > $@
+	./tools/build_manifest $(MPROTO) | $(SORTER) > $@
 
 $(BOOT_MANIFEST): $(BOOT_MANIFESTS)
 	-rm -f $@
-	./tools/build_manifest $(BOOT_MPROTO) | ./tools/sorter > $@
+	./tools/build_manifest $(BOOT_MPROTO) | $(SORTER) > $@
 
 $(TESTS_MANIFEST): world
 	-rm -f $@
@@ -274,7 +341,7 @@ $(TESTS_MANIFEST): world
 	echo "f tests.buildstamp 0444 root sys" >> $@
 	cat $(TEST_IPS_MANIFESTS) | \
 	    ./tools/generate-manifest-from-ips.nawk | \
-	    ./tools/sorter >> $@
+	    $(SORTER) >> $@
 
 
 #
@@ -328,17 +395,24 @@ update-base:
 	@echo "========== building $* =========="
 	cd "$(ROOT)/projects/local/$*" && \
 	    if [[ -f Makefile.joyent ]]; then \
-		gmake -f Makefile.joyent $(SUBDIR_DEFS) DESTDIR=$(PROTO) \
-		    world install; \
+		gmake -f Makefile.joyent $(SUBDIR_DEFS) $(LOCAL_DEFS) \
+		    DESTDIR=$(PROTO) world install; \
 	    else \
-		gmake $(SUBDIR_DEFS) DESTDIR=$(PROTO) world install; \
+		gmake $(SUBDIR_DEFS) $(LOCAL_DEFS) DESTDIR=$(PROTO) \
+		    world install; \
 	    fi
 	touch $@
 
+# The devpro C++ runtime is x86 only.
+ifeq ($(TARGET_MACH),aarch64)
+0-devpro-stamp:
+	touch $@
+else
 0-devpro-stamp:
 	[ ! -d projects/devpro ] || \
 	    (cd projects/devpro && gmake DESTDIR=$(PROTO) install)
 	touch $@
+endif
 
 $(STAMPFILE):
 	mkdir -p $(ROOT)/proto
@@ -351,7 +425,8 @@ $(STAMPFILE):
 	@if [[ "$(ILLUMOS_CLOBBER)" = "yes" ]]; then \
 		(cd $(ROOT) && MAX_JOBS=$(MAX_JOBS) ./tools/clobber_illumos) \
 	fi
-	(cd $(ROOT) && MAX_JOBS=$(MAX_JOBS) ./tools/build_illumos)
+	(cd $(ROOT) && MAX_JOBS=$(MAX_JOBS) TARGET_MACH=$(TARGET_MACH) \
+	    ./tools/build_illumos)
 	touch $@
 
 FORCEARG_yes=-f
@@ -362,11 +437,17 @@ FORCEARG_yes=-f
 	touch $@
 
 # build our proto.strap area
+ifeq ($(TARGET_MACH),aarch64)
+# A cross build has no strap area: the cross toolchain is used directly.
+0-strap-stamp: 0-preflight-stamp
+	touch $@
+else
 0-strap-stamp: 0-preflight-stamp
 	$(ROOT)/tools/build_strap make \
 	    -a $(ADJUNCT_TARBALL) -d $(STRAP_PROTO) -j $(MAX_JOBS) \
 	    $(FORCEARG_$(FORCE_STRAP_REBUILD))
 	touch $@
+endif
 
 # build a proto.strap cache tarball
 $(STRAP_CACHE_TARBALL):
@@ -380,11 +461,20 @@ $(CTFTOOLS_TARBALL): 0-strap-stamp $(STAMPFILE)
 	    -j $(MAX_JOBS) -o $(CTFTOOLS_TARBALL)
 
 # additional illumos-extra content for proto itself
+ifeq ($(TARGET_MACH),aarch64)
+0-extra-stamp: 0-preflight-stamp 0-illumos-stamp braich/packages.aarch64 \
+    tools/build_braich
+	$(PYTHON) -I ./tools/build_braich -r $(BRAICH_REPO) \
+	    -i $(BRAICH_PROTO) -p $(PROTO) -o $(BRAICH_MANIFEST) \
+	    braich/packages.aarch64
+	touch $@
+else
 0-extra-stamp: 0-preflight-stamp 0-illumos-stamp
 	(cd $(ROOT)/projects/illumos-extra && \
 	    gmake $(SUBDIR_DEFS) DESTDIR=$(PROTO) \
 	    install)
 	touch $@
+endif
 
 0-livesrc-stamp: 0-illumos-stamp 0-strap-stamp 0-extra-stamp
 	@echo "========== building src =========="
@@ -473,7 +563,7 @@ iso: live
 	./tools/build_boot_image -I -r $(ROOT)
 
 usb: live
-	./tools/build_boot_image -r $(ROOT)
+	TARGET_MACH=$(TARGET_MACH) ./tools/build_boot_image -r $(ROOT)
 
 #
 # Targets and macros to create Triton manifests and publish build artifacts.

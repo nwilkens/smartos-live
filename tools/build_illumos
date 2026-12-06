@@ -13,6 +13,7 @@
 #
 # Copyright 2020 Joyent, Inc.
 # Copyright 2023 MNX Cloud, Inc.
+# Copyright 2026 Edgecast Cloud LLC.
 #
 
 # Setup for building stuff!
@@ -46,23 +47,32 @@ fi
 gsed -i -e "s|^MAX_JOBS=.*$|MAX_JOBS=${MJ}; export MAX_JOBS|" illumos.sh
 
 #
-# illumos.sh sets the value of $MAKE by default, which is used by bldenv
-# and nightly. By setting MAKE below to the bootstrap dmake, illumos.sh
-# will honor the one in the environment and let us solve the chicken and
-# egg problem that we have.
+# A cross build names its target to nightly(1), which builds the tools for
+# the host itself; its illumos.sh does not set MAKE.
 #
-export MAKE=/opt/local/bin/dmake
-./usr/src/tools/scripts/bldenv illumos.sh \
-    'cd $CODEMGR_WS/usr/src && export PATH="$PATH:/opt/local/bin" && \
-    dmake setup && cd tools && dmake install'
-export -n MAKE
+nightly_args=
+if [[ "${TARGET_MACH:-i386}" != "i386" ]]; then
+	nightly_args="-T ${TARGET_MACH}"
+else
+	#
+	# illumos.sh sets the value of $MAKE by default, which is used by
+	# bldenv and nightly. By setting MAKE below to the bootstrap dmake,
+	# illumos.sh will honor the one in the environment and let us solve
+	# the chicken and egg problem that we have.
+	#
+	export MAKE=/opt/local/bin/dmake
+	./usr/src/tools/scripts/bldenv illumos.sh \
+	    'cd $CODEMGR_WS/usr/src && export PATH="$PATH:/opt/local/bin" && \
+	    dmake setup && cd tools && dmake install'
+	export -n MAKE
+fi
 
 printf "\nRunning illumos nightly(1).\n"
 printf "This will take a while.\n"
 
 set +e
 
-time ./usr/src/tools/scripts/nightly illumos.sh
+time ./usr/src/tools/scripts/nightly $nightly_args illumos.sh
 
 status=$?
 if [[ $status -ne 0 ]]; then
