@@ -25,6 +25,9 @@
 #			packages; the platform's third-party userland is
 #			taken from it instead of from illumos-extra
 #	RUST_ROOT	Rust toolchain with the rust-src component
+#	AARCH64_BHYVE_ROM
+#			the bhyve boot ROM (U-Boot), shipped as
+#			/usr/share/bhyve/uboot-rom.bin
 #
 # and optionally AARCH64_TRIPLE, NATIVE_GCC_ROOT, NATIVE_GCC_SHADOW_ROOT and
 # AARCH64_MKIMAGE.
@@ -47,7 +50,8 @@ function aarch64_check_host
 {
 	local v
 
-	for v in AARCH64_CROSS AARCH64_SYSROOT BRAICH_REPO RUST_ROOT; do
+	for v in AARCH64_CROSS AARCH64_SYSROOT BRAICH_REPO RUST_ROOT \
+	    AARCH64_BHYVE_ROM; do
 		[[ -n "${!v}" ]] || fatal "$v must be set in configure-build"
 		# build.env holds these as make variables, unquoted.
 		[[ "${!v}" != *[[:space:]]* ]] || \
@@ -60,6 +64,8 @@ function aarch64_check_host
 	    fatal "$AARCH64_SYSROOT does not look like a sysroot"
 	[[ -f "$BRAICH_REPO/pkg5.repository" ]] || \
 	    fatal "$BRAICH_REPO is not a pkg(5) repository"
+	[[ -f "$AARCH64_BHYVE_ROM" ]] || \
+	    fatal "no bhyve boot ROM at $AARCH64_BHYVE_ROM"
 	[[ -x "$RUST_ROOT/bin/cargo" && -x "$RUST_ROOT/bin/rustc" ]] || \
 	    fatal "no cargo and rustc in $RUST_ROOT/bin"
 	[[ -d "$RUST_ROOT/lib/rustlib/src/rust/library" ]] || \
@@ -90,6 +96,7 @@ AARCH64_TRIPLE=$AARCH64_TRIPLE
 AARCH64_SYSROOT=$AARCH64_SYSROOT
 BRAICH_REPO=$BRAICH_REPO
 RUST_ROOT=$RUST_ROOT
+AARCH64_BHYVE_ROM=$AARCH64_BHYVE_ROM
 PYTHON=python3
 EOF
 }

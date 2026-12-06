@@ -22,3 +22,8 @@ f usr/share/man/man1/bzcat.1 0444 root bin
 f usr/share/man/man1/bzip2recover.1 0444 root bin
 f usr/share/man/man1/gzegrep.1 0444 root bin
 f usr/share/man/man1/gzfgrep.1 0444 root bin
+
+#
+# The bhyve boot ROM, from AARCH64_BHYVE_ROM in configure-build.
+#
+f usr/share/bhyve/uboot-rom.bin 0444 root bin
