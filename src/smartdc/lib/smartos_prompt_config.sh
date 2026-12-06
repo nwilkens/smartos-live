@@ -8,12 +8,14 @@
 #
 # Copyright 2022 Joyent, Inc.
 # Copyright 2025 MNX Cloud, Inc.
+# Copyright 2026 Edgecast Cloud LLC.
 #
 
 # XXX - TODO
 # - if $ntp_hosts == "local", configure ntp for no external time source
 
 exec 4>>/var/log/prompt-config.log
+chmod 600 /var/log/prompt-config.log
 echo "=== Starting prompt-config on $(tty) at $(date) ===" >&4
 export PS4='[\D{%FT%TZ}] $(tty): ${BASH_SOURCE}:${LINENO}: ${FUNCNAME[0]:+${FUNCNAME[0]}(): }'
 export BASH_XTRACEFD=4
@@ -750,6 +752,12 @@ promptpool()
 {
 	local layout=""
 	local disks=
+
+	# With -r the caller has made the zones pool.
+	if [[ -n $premade_pool ]]; then
+		DISK_LAYOUT="manual"
+		return
+	fi
 	while [[ /usr/bin/true ]]; do
 		# Skip USB devices and the VMware boot image by default.
 		diskinfo -Hp | nawk '
@@ -1056,10 +1064,11 @@ create_zpools()
 
 trap "" SIGINT
 
-while getopts "f:" opt
+while getopts "f:r" opt
 do
 	case "$opt" in
 		f)	answer_file=${OPTARG};;
+		r)	premade_pool=1;;
 	esac
 done
 
@@ -1358,8 +1367,11 @@ setting a hostname.\n\n"
 		printf "$message"
 	fi
 
+	# The trace log must not hold the password.
+	set +o xtrace
 	promptpw "Enter root password" "nolen" "$root_shadow" "root_password"
 	root_shadow="$val"
+	set -o xtrace
 
 	promptopt "Enter system hostname" "$hostname" "hostname"
 	hostname="$val"
@@ -1449,7 +1461,9 @@ create_zpools "$DISK_LAYOUT"
 mv $tmp_config /usbkey/config || fatal "failed to persist configuration"
 
 # set the root password
+set +o xtrace
 root_shadow=$(/usr/lib/cryptpass "$root_shadow")
+set -o xtrace
 sed -e "s|^root:[^\:]*:|root:${root_shadow}:|" /etc/shadow > /usbkey/shadow \
       && chmod 400 /usbkey/shadow
 [[ $? -eq 0 ]] || fatal "failed to preserve root pasword"
@@ -1467,6 +1481,9 @@ if [ $boot_from_zpool == "yes" ]; then
 		printf "%4s\n" done
 	fi
 fi
+
+# The ramdisk pool would not survive a reboot; the boot carries on instead.
+[[ -n $premade_pool ]] && exit 0
 
 if [[ $(getanswer "skip_final_confirm") != "true" ]]; then
 	printf "System setup has completed.\n\nPress enter to reboot.\n"
