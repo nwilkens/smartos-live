@@ -25,8 +25,11 @@
 #			that illumos-extra does not build (tools/build_strap_aarch64)
 #	RUST_ROOT	Rust toolchain with the rust-src component
 #	AARCH64_BHYVE_ROM
-#			the bhyve boot ROM (U-Boot), shipped as
+#			the bhyve U-Boot ROM, shipped as
 #			/usr/share/bhyve/uboot-rom.bin
+#	AARCH64_BHYVE_UEFI_ROM
+#			the bhyve edk2 ROM, shipped as
+#			/usr/share/bhyve/uefi-rom.bin
 #
 # and optionally AARCH64_TRIPLE, NATIVE_GCC_ROOT, NATIVE_GCC_SHADOW_ROOT and
 # AARCH64_MKIMAGE.
@@ -50,7 +53,7 @@ function aarch64_check_host
 	local v
 
 	for v in AARCH64_CROSS AARCH64_BOOTSTRAP RUST_ROOT \
-	    AARCH64_BHYVE_ROM; do
+	    AARCH64_BHYVE_ROM AARCH64_BHYVE_UEFI_ROM; do
 		[[ -n "${!v}" ]] || fatal "$v must be set in configure-build"
 		# build.env holds these as make variables, unquoted.
 		[[ "${!v}" != *[[:space:]]* ]] || \
@@ -64,6 +67,8 @@ function aarch64_check_host
 	AARCH64_SYSROOT=$conf_root/proto.strap
 	[[ -f "$AARCH64_BHYVE_ROM" ]] || \
 	    fatal "no bhyve boot ROM at $AARCH64_BHYVE_ROM"
+	[[ -f "$AARCH64_BHYVE_UEFI_ROM" ]] || \
+	    fatal "no bhyve UEFI ROM at $AARCH64_BHYVE_UEFI_ROM"
 	[[ -x "$RUST_ROOT/bin/cargo" && -x "$RUST_ROOT/bin/rustc" ]] || \
 	    fatal "no cargo and rustc in $RUST_ROOT/bin"
 	[[ -d "$RUST_ROOT/lib/rustlib/src/rust/library" ]] || \
@@ -95,6 +100,7 @@ AARCH64_BOOTSTRAP=$AARCH64_BOOTSTRAP
 AARCH64_SYSROOT=$AARCH64_SYSROOT
 RUST_ROOT=$RUST_ROOT
 AARCH64_BHYVE_ROM=$AARCH64_BHYVE_ROM
+AARCH64_BHYVE_UEFI_ROM=$AARCH64_BHYVE_UEFI_ROM
 PYTHON=python3
 EOF
 }

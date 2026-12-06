@@ -370,6 +370,10 @@ install: all $(SUBDIRS)
 		cp -f $(AARCH64_BHYVE_ROM) \
 		    $(DESTDIR)/usr/share/bhyve/uboot-rom.bin; \
 	fi
+	if [[ -n "$(AARCH64_BHYVE_UEFI_ROM)" ]]; then \
+		cp -f $(AARCH64_BHYVE_UEFI_ROM) \
+		    $(DESTDIR)/usr/share/bhyve/uefi-rom.bin; \
+	fi
 	sed -e "s/%%YEAR%%/$$(date +%Y)/1" $(ETC_COPYRIGHT_TARGET) \
 		> $(DESTDIR)/$(ETC_COPYRIGHT_TARGET)
 
