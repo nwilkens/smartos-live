@@ -41,7 +41,15 @@ dir=
 timer=
 created=
 
-[[ $(zonename) == global ]] || { echo "global zone only" >&2; exit 1; }
+function fail
+{
+	echo "smartos_ramdisk_setup: $*" >&2
+	echo "smartos_ramdisk_setup: $*" >/dev/console
+	exit 1
+}
+trap 'fail "line $LINENO: $BASH_COMMAND"' ERR
+
+[[ $(zonename) == global ]] || fail "global zone only"
 
 function bootparam
 {
@@ -52,19 +60,18 @@ if [[ $size =~ ^([1-9][0-9]{0,5})([mg])$ ]]; then
 	mb=${BASH_REMATCH[1]}
 	[[ ${BASH_REMATCH[2]} == g ]] && mb=$(( mb * 1024 ))
 else
-	echo "bad ramdisk size \"$size\"" >&2
-	exit 1
+	fail "bad ramdisk size \"$size\""
 fi
 
 nic=$(bootparam smartos_setup_admin_nic)
 host=$(bootparam smartos_setup_hostname)
 key=$(bootparam smartos_setup_root_key)
 [[ $nic =~ ^([0-9a-f]{2}:){5}[0-9a-f]{2}$ ]] ||
-    { echo "bad smartos_setup_admin_nic \"$nic\"" >&2; exit 1; }
+    fail "bad smartos_setup_admin_nic \"$nic\""
 [[ $host =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,62}$ ]] ||
-    { echo "bad smartos_setup_hostname \"$host\"" >&2; exit 1; }
+    fail "bad smartos_setup_hostname \"$host\""
 [[ $key =~ ^(ssh-|ecdsa-)[a-z0-9-]+\ [A-Za-z0-9+/]+=*$ ]] ||
-    { echo "bad smartos_setup_root_key" >&2; exit 1; }
+    fail "bad smartos_setup_root_key"
 
 #
 # This runs before datalink-management is necessarily up, and setup reads the
@@ -80,7 +87,7 @@ for addr in $(dladm show-phys -pmo address | sed 's/\\//g'); do
 	    $(sed -e 's/:/ /g' -e 's/\([A-Fa-f0-9]*\)/0x\1/g' <<<"$addr")) == \
 	    "$nic" ]] && found=1
 done
-[[ -n $found ]] || { echo "admin NIC $nic not found" >&2; exit 1; }
+[[ -n $found ]] || fail "admin NIC $nic not found"
 
 #
 # On failure, leave no pool behind: fs-joyent sets up only when there is none.
@@ -129,26 +136,24 @@ ramdiskadm -a $ramdisk $size
 zpool create -f -O atime=off $pool /dev/ramdisk/$ramdisk
 
 #
-# Setup sizes swap like DRAM and dump from the dump estimate, which a ramdisk
-# cannot hold; it keeps the volumes that exist, so make smaller ones first.
+# Setup sizes swap like DRAM and makes a dump device, neither of which a
+# ramdisk can hold; it keeps the volumes that exist, so make them first.  The
+# dump volume is never used: a ramdisk cannot take a crash dump.
 #
-vol=$(( mb / 8 ))
 pagesize=$(getconf PAGESIZE)
-zfs create -V ${vol}m -b $pagesize -o checksum=noparity \
-    -o logbias=throughput -o sync=always -o primarycache=metadata \
-    -o secondarycache=none $pool/dump
-zfs create -V ${vol}m -b $pagesize -o logbias=throughput -o sync=always \
-    -o primarycache=metadata -o secondarycache=none $pool/swap
+zfs create -V 16m -b $pagesize -o checksum=noparity $pool/dump
+zfs create -V $(( mb / 8 ))m -b $pagesize -o logbias=throughput \
+    -o sync=always -o primarycache=metadata -o secondarycache=none $pool/swap
 
 /smartdc/lib/smartos_prompt_config.sh -r -f $dir/answers.json /usbkey \
     </dev/null &
 setup=$!
 ( sleep 900; kill $setup ) 2>/dev/null &
 timer=$!
-wait $setup || { echo "setup failed" >&2; exit 1; }
+wait $setup || fail "setup failed"
 kill $timer
 timer=
-[[ -f /usbkey/config ]] || { echo "setup wrote no config" >&2; exit 1; }
+[[ -f /usbkey/config ]] || fail "setup wrote no config"
 
 mkdir -p /usbkey/config.inc
 echo "$key" >/usbkey/config.inc/authorized_keys
