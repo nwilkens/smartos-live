@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+#
+# This file and its contents are supplied under the terms of the
+# Common Development and Distribution License ("CDDL"), version 1.0.
+# You may only use this file in accordance with the terms of version
+# 1.0 of the CDDL.
+#
+# A full copy of the text of the CDDL should have accompanied this
+# source.  A copy of the CDDL is also available via the Internet at
+# http://www.illumos.org/license/CDDL.
+#
+
+#
+# Copyright 2026 Edgecast Cloud LLC.
+#
+
+"""
+Map platform manifests, which are written for x86, onto the proto area of
+another machine.
+
+Each entry's path is tried as written and then with its x86 machine
+directories replaced: "amd64" becomes the target's 64-bit directory or, for
+libraries and commands outside the kernel trees, is folded into its parent
+(aarch64 is LP64 only, so /usr/lib holds the 64-bit libraries and lib/64 is
+"."), "i86pc" becomes the target's platform directory, and the 32-bit "i86"
+and "i386" directories are folded away.  The first candidate that exists in
+the proto area is kept.  Symbolic links take their target from the proto
+area.  Entries with no candidate are dropped and listed in the report.
+
+With -k, kernel modules and platform files that the proto area has and no
+entry named are added, so a target's own drivers are delivered.  With -b the
+same is done for /boot.
+
+Usage: arch_manifest -m MACH -p PROTO [-k] [-b] [-r REPORT] MANIFEST...
+"""
+
+import argparse
+import itertools
+import os
+import stat
+import sys
+
+MACHS = {
+    "aarch64": {
+        "amd64": ["aarch64", None],
+        "i86pc": ["armv8"],
+        "i86": [None],
+        "i386": ["aarch64", None],
+    },
+}
+
+# Trees where a machine directory may not be folded into its parent.
+KERNEL_TREES = ("kernel/", "usr/kernel/", "platform/", "usr/platform/")
+
+ADD_TREES = {
+    "kernel": ("kernel", "usr/kernel", "platform"),
+    "boot": ("boot",),
+}
+
+
+def candidates(path, subst):
+    parts = path.split("/")
+    choices = []
+    for part in parts:
+        if part in subst:
+            choices.append(subst[part])
+        else:
+            choices.append([part])
+    kernel = path.startswith(KERNEL_TREES)
+    out = [path]
+    for combo in itertools.product(*choices):
+        if kernel and None in combo:
+            continue
+        cand = "/".join(p for p in combo if p is not None)
+        if cand and cand not in out:
+            out.append(cand)
+    return out
+
+
+class Mapper:
+    def __init__(self, mach, proto):
+        self.subst = MACHS[mach]
+        self.proto = proto
+        self.entries = {}
+        self.order = []
+        self.dropped = []
+        self.added = []
+
+    def exists(self, path):
+        return os.path.lexists(os.path.join(self.proto, path))
+
+    def islink(self, path):
+        return os.path.islink(os.path.join(self.proto, path))
+
+    def isdir(self, path):
+        return os.path.isdir(os.path.join(self.proto, path))
+
+    def find(self, path):
+        for cand in candidates(path, self.subst):
+            if self.exists(cand):
+                return cand
+        return None
+
+    def emit(self, path, line):
+        if path in self.entries:
+            return
+        self.entries[path] = line
+        self.order.append(path)
+
+    def link_target(self, path, target, cand):
+        """
+        Map the target of a link that moves from "path" to "cand".  Targets
+        that name nothing machine-specific are kept as written, since links
+        may point at files that exist only at run time.
+        """
+        absolute = target.startswith("/")
+        base = "" if absolute else os.path.dirname(path)
+        resolved = os.path.normpath(os.path.join(base, target.lstrip("/")))
+        found = self.find(resolved)
+        if found is None:
+            if len(candidates(resolved, self.subst)) > 1:
+                return None
+            if cand == path:
+                return target
+            found = resolved
+        if absolute:
+            return "/" + found
+        return os.path.relpath(found, os.path.dirname(cand) or ".")
+
+    def map_link(self, kind, path, target):
+        cands = candidates(path, self.subst)
+        if kind == "s":
+            for cand in cands:
+                if self.islink(cand):
+                    return cand, os.readlink(os.path.join(self.proto, cand))
+        for cand in cands:
+            if self.exists(cand) and (kind == "s" or self.islink(cand)):
+                continue
+            parent = os.path.dirname(cand)
+            if parent and not self.isdir(parent) and len(cands) > 1:
+                continue
+            if kind == "h":
+                mtarget = self.find(target)
+                if mtarget is None or mtarget == cand:
+                    return None
+                return cand, mtarget
+            mtarget = self.link_target(path, target, cand)
+            if mtarget is None:
+                return None
+            return cand, mtarget
+        return None
+
+    def entry(self, line):
+        fields = line.split()
+        kind = fields[0]
+        if kind in ("s", "h"):
+            path, _, target = fields[1].partition("=")
+            mapped = self.map_link(kind, path, target)
+            if mapped is None:
+                self.dropped.append(line)
+            else:
+                self.emit(mapped[0], "%s %s=%s" % (kind, mapped[0],
+                                                     mapped[1]))
+            return
+
+        path = fields[1]
+        found = self.find(path)
+        if found is None and kind == "d" and \
+                len(candidates(path, self.subst)) == 1:
+            found = path
+        if found is None:
+            self.dropped.append(line)
+        elif kind == "f" and self.islink(found):
+            target = os.readlink(os.path.join(self.proto, found))
+            self.emit(found, "s %s=%s" % (found, target))
+        else:
+            self.emit(found, " ".join([kind, found] + fields[2:]))
+
+    def add_tree(self, top):
+        base = os.path.join(self.proto, top)
+        if not os.path.isdir(base):
+            return
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames.sort()
+            rel = os.path.relpath(dirpath, self.proto)
+            if rel not in self.entries:
+                self.add("d %s 0755 root sys" % rel, rel)
+            for name in sorted(filenames + [d for d in dirnames
+                                            if os.path.islink(
+                                                os.path.join(dirpath, d))]):
+                path = os.path.join(rel, name)
+                if path in self.entries:
+                    continue
+                full = os.path.join(self.proto, path)
+                st = os.lstat(full)
+                if stat.S_ISLNK(st.st_mode):
+                    line = "s %s=%s" % (path, os.readlink(full))
+                elif stat.S_ISREG(st.st_mode):
+                    line = "f %s %04o root sys" % (
+                        path, stat.S_IMODE(st.st_mode))
+                else:
+                    continue
+                self.add(line, path)
+
+    def add(self, line, path):
+        self.emit(path, line)
+        self.added.append(line)
+
+
+def main():
+    ap = argparse.ArgumentParser(
+        description="map x86 platform manifests onto another proto area")
+    ap.add_argument("-m", dest="mach", required=True, choices=sorted(MACHS))
+    ap.add_argument("-p", dest="proto", required=True)
+    ap.add_argument("-k", dest="kernel", action="store_true",
+                    help="add kernel and platform files")
+    ap.add_argument("-b", dest="boot", action="store_true",
+                    help="add /boot files")
+    ap.add_argument("-r", dest="report", help="report of changes")
+    ap.add_argument("manifests", nargs="+")
+    args = ap.parse_args()
+
+    m = Mapper(args.mach, args.proto)
+    for name in args.manifests:
+        with open(name) as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                if len(line.split()) < 2:
+                    sys.exit("%s: bad manifest line: %s" % (name, line))
+                m.entry(line)
+
+    trees = []
+    if args.kernel:
+        trees += ADD_TREES["kernel"]
+    if args.boot:
+        trees += ADD_TREES["boot"]
+    for top in trees:
+        m.add_tree(top)
+
+    for path in m.order:
+        print(m.entries[path])
+
+    if args.report:
+        with open(args.report, "w") as f:
+            f.write("# dropped: no candidate in %s\n" % args.proto)
+            for line in m.dropped:
+                f.write("- %s\n" % line)
+            f.write("# added from %s\n" % args.proto)
+            for line in m.added:
+                f.write("+ %s\n" % line)
+    sys.stderr.write("arch_manifest: %d entries, %d dropped, %d added\n" %
+                     (len(m.order), len(m.dropped), len(m.added)))
+
+
+if __name__ == "__main__":
+    main()
