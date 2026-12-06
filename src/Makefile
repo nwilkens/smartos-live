@@ -194,7 +194,8 @@ BUILT_SMARTDC_LIB_TARGETS = \
 
 SMARTDC_LIB_TARGETS = \
 	$(BUILT_SMARTDC_LIB_TARGETS) \
-	smartdc/lib/smartos_prompt_config.sh
+	smartdc/lib/smartos_prompt_config.sh \
+	smartdc/lib/smartos_ramdisk_setup
 
 LIBSDC_TARGETS = \
 	lib/sdc/config.sh \

@@ -1,0 +1,133 @@
+#!/usr/bin/bash
+#
+# This file and its contents are supplied under the terms of the
+# Common Development and Distribution License ("CDDL"), version 1.0.
+# You may only use this file in accordance with the terms of version
+# 1.0 of the CDDL.
+#
+# A full copy of the text of the CDDL should have accompanied this
+# source.  A copy of the CDDL is also available via the Internet at
+# http://www.illumos.org/license/CDDL.
+#
+
+#
+# Copyright 2026 Edgecast Cloud LLC.
+#
+
+#
+# Set up a SmartOS node whose zones pool is on a ramdisk, from boot
+# parameters, with no console.  fs-joyent runs this on every boot that has
+# smartos_zones_ramdisk=SIZE and no zones pool; the pool and everything in it
+# is gone at the next boot.  These boot parameters are also used:
+#
+#	smartos_setup_admin_nic		MAC address of the admin NIC (DHCP)
+#	smartos_setup_hostname		host name
+#	smartos_setup_root_key		root's ssh public key
+#
+# The root password is random and not kept: root logs in with the key.
+#
+# Usage: smartos_ramdisk_setup SIZE	(megabytes or gigabytes: 512m, 24g)
+#
+
+set -o errexit -o pipefail
+
+PATH=/usr/sbin:/usr/bin:/sbin
+export PATH
+
+pool=zones
+ramdisk=zonespool
+size=$1
+
+function bootparam
+{
+	/bin/bootparams | sed -n "s/^$1=//p"
+}
+
+if [[ $size =~ ^([1-9][0-9]{0,5})([mg])$ ]]; then
+	mb=${BASH_REMATCH[1]}
+	[[ ${BASH_REMATCH[2]} == g ]] && mb=$(( mb * 1024 ))
+else
+	echo "bad ramdisk size \"$size\"" >&2
+	exit 1
+fi
+
+nic=$(bootparam smartos_setup_admin_nic)
+host=$(bootparam smartos_setup_hostname)
+key=$(bootparam smartos_setup_root_key)
+[[ $nic =~ ^([0-9a-f]{2}:){5}[0-9a-f]{2}$ ]] ||
+    { echo "bad smartos_setup_admin_nic \"$nic\"" >&2; exit 1; }
+[[ $host =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,62}$ ]] ||
+    { echo "bad smartos_setup_hostname \"$host\"" >&2; exit 1; }
+[[ $key =~ ^(ssh-|ecdsa-)[a-z0-9-]+\ [A-Za-z0-9+/]+=*$ ]] ||
+    { echo "bad smartos_setup_root_key" >&2; exit 1; }
+
+#
+# This runs before datalink-management is necessarily up, and setup reads the
+# NICs from it.  An admin NIC that is not there would leave setup prompting.
+#
+for (( i = 0; i < 60; i++ )); do
+	[[ $(svcs -Ho state network/datalink-management) == online ]] && break
+	sleep 1
+done
+found=
+for addr in $(dladm show-phys -pmo address | sed 's/\\//g'); do
+	[[ $(printf "%02x:%02x:%02x:%02x:%02x:%02x" \
+	    $(sed -e 's/:/ /g' -e 's/\([A-Fa-f0-9]*\)/0x\1/g' <<<"$addr")) == \
+	    "$nic" ]] && found=1
+done
+[[ -n $found ]] || { echo "admin NIC $nic not found" >&2; exit 1; }
+
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+pw=$(od -An -tx1 -N18 /dev/urandom | tr -d ' \n')
+cat >$dir/answers.json <<EOF
+{
+  "skip_instructions": "true",
+  "simple_headers": "true",
+  "admin_nic": "$nic",
+  "admin_ip": "dhcp",
+  "headnode_default_gateway": "none",
+  "dns_resolver1": "8.8.8.8",
+  "dns_resolver2": "8.8.4.4",
+  "dns_search": "localdomain",
+  "ntp_host": "0.smartos.pool.ntp.org",
+  "skip_ntp_check": "true",
+  "bootpool": "none",
+  "install_pkgsrc": "n",
+  "root_password": "$pw",
+  "hostname": "$host",
+  "skip_final_summary": "true",
+  "skip_final_confirm": "true"
+}
+EOF
+
+ramdiskadm -a $ramdisk $size
+zpool create -f -O atime=off $pool /dev/ramdisk/$ramdisk
+
+#
+# Setup sizes swap like DRAM and dump from the dump estimate, which a ramdisk
+# cannot hold; it keeps the volumes that exist, so make smaller ones first.
+#
+vol=$(( mb / 8 ))
+pagesize=$(getconf PAGESIZE)
+zfs create -V ${vol}m -b $pagesize -o checksum=noparity \
+    -o logbias=throughput -o sync=always -o primarycache=metadata \
+    -o secondarycache=none $pool/dump
+zfs create -V ${vol}m -b $pagesize -o logbias=throughput -o sync=always \
+    -o primarycache=metadata -o secondarycache=none $pool/swap
+
+/smartdc/lib/smartos_prompt_config.sh -r -f $dir/answers.json /usbkey \
+    </dev/null &
+setup=$!
+( sleep 900; kill $setup ) 2>/dev/null &
+timer=$!
+wait $setup || { echo "setup failed" >&2; exit 1; }
+kill $timer
+[[ -f /usbkey/config ]] || { echo "setup wrote no config" >&2; exit 1; }
+
+mkdir -p /usbkey/config.inc
+echo "$key" >/usbkey/config.inc/authorized_keys
+echo "root_authorized_keys_file=authorized_keys" >>/usbkey/config
+
+# fs-joyent mounts it again as on any other boot.
+umount /usbkey

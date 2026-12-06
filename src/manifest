@@ -104,6 +104,7 @@ d smartdc/lib 0555 root bin
 f smartdc/lib/ntp_config 0555 root bin
 f smartdc/lib/sdc-on-tty 0555 root bin
 f smartdc/lib/smartos_prompt_config.sh 0555 root bin
+f smartdc/lib/smartos_ramdisk_setup 0555 root bin
 f usr/bin/nictagadm 0555 root bin
 f usr/bin/sysinfo 0555 root bin
 f usr/bin/bootparams 0555 root bin
