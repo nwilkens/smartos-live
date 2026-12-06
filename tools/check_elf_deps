@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+#
+# This file and its contents are supplied under the terms of the
+# Common Development and Distribution License ("CDDL"), version 1.0.
+# You may only use this file in accordance with the terms of version
+# 1.0 of the CDDL.
+#
+# A full copy of the text of the CDDL should have accompanied this
+# source.  A copy of the CDDL is also available via the Internet at
+# http://www.illumos.org/license/CDDL.
+#
+
+#
+# Copyright 2026 Edgecast Cloud LLC.
+#
+
+"""
+Check that every DT_NEEDED entry of every 64-bit ELF object in an image
+resolves inside the image, through the object's run path ($ORIGIN
+expanded) or the 64-bit default directories.  Kernel modules, whose
+dependencies krtld resolves, are not checked.  The host's ldd(1) cannot load
+objects of another machine, so the dynamic section is read directly.
+
+Usage: check_elf_deps [-w] ROOT...
+
+Several roots are searched as one image (for the root and /usr file
+systems).  Exit status is 1 if anything is missing, unless -w is given.
+"""
+
+import argparse
+import os
+import struct
+import sys
+
+DT_NULL, DT_NEEDED, DT_STRTAB, DT_RPATH, DT_RUNPATH = 0, 1, 5, 15, 29
+PT_LOAD, PT_DYNAMIC = 1, 2
+ET_EXEC, ET_DYN = 2, 3
+
+DEFAULT_DIRS = ("/lib/64", "/usr/lib/64")
+
+KERNEL_DIRS = ("kernel", "usr/kernel", "platform", "usr/platform")
+
+
+def read_dynamic(path):
+    """Return (needed, runpaths) or None if not a dynamic 64-bit object."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        return None
+    if len(data) < 64 or data[:4] != b"\x7fELF" or data[4] != 2:
+        return None
+    end = "<" if data[5] == 1 else ">"
+    (etype, _, _, _, phoff, _, _, _, phentsize, phnum) = struct.unpack_from(
+        end + "HHIQQQIHHH", data, 16)
+    if etype not in (ET_EXEC, ET_DYN):
+        return None
+    loads = []
+    dynamic = None
+    for i in range(phnum):
+        off = phoff + i * phentsize
+        (ptype, _, poff, vaddr, _, filesz, _, _) = struct.unpack_from(
+            end + "IIQQQQQQ", data, off)
+        if ptype == PT_LOAD:
+            loads.append((vaddr, poff, filesz))
+        elif ptype == PT_DYNAMIC:
+            dynamic = (poff, filesz)
+    if dynamic is None:
+        return None
+
+    def offset(addr):
+        for vaddr, poff, filesz in loads:
+            if vaddr <= addr < vaddr + filesz:
+                return poff + addr - vaddr
+        return None
+
+    entries = []
+    for off in range(dynamic[0], dynamic[0] + dynamic[1], 16):
+        tag, val = struct.unpack_from(end + "qQ", data, off)
+        if tag == DT_NULL:
+            break
+        entries.append((tag, val))
+    strtab = None
+    for tag, val in entries:
+        if tag == DT_STRTAB:
+            strtab = offset(val)
+    if strtab is None:
+        return None
+
+    def string(idx):
+        start = strtab + idx
+        return data[start:data.index(b"\0", start)].decode()
+
+    needed = [string(v) for t, v in entries if t == DT_NEEDED]
+    runpaths = []
+    for t, v in entries:
+        if t in (DT_RUNPATH, DT_RPATH):
+            runpaths += [p for p in string(v).split(":") if p]
+    return needed, runpaths
+
+
+def exists_in(root, path):
+    """Does path exist in root, with links resolved inside root?"""
+    parts = [p for p in path.split("/") if p]
+    done = []
+    hops = 0
+    while parts:
+        part = parts.pop(0)
+        if part == ".":
+            continue
+        if part == "..":
+            if done:
+                done.pop()
+            continue
+        full = os.path.join(root, *(done + [part]))
+        if os.path.islink(full):
+            hops += 1
+            if hops > 40:
+                return False
+            target = os.readlink(full)
+            if target.startswith("/"):
+                done = []
+            parts = [p for p in target.split("/") if p] + parts
+            continue
+        if not os.path.lexists(full):
+            return False
+        done.append(part)
+    return True
+
+
+def exists(roots, path):
+    return any(exists_in(r, path) for r in roots)
+
+
+def resolve(roots, obj, needed, runpaths):
+    if "/" in needed:
+        return exists(roots, needed)
+    origin = os.path.dirname(obj)
+    for d in [p.replace("$ORIGIN", origin) for p in runpaths] + \
+            list(DEFAULT_DIRS):
+        if exists(roots, os.path.normpath(os.path.join(d, needed))):
+            return True
+    return False
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("-w", dest="warn", action="store_true",
+                    help="report only, do not fail")
+    ap.add_argument("roots", nargs="+")
+    args = ap.parse_args()
+
+    missing = {}
+    checked = 0
+    for root in args.roots:
+        for dirpath, dirnames, filenames in os.walk(root):
+            if os.path.relpath(dirpath, root) == ".":
+                dirnames[:] = [d for d in dirnames if d not in KERNEL_DIRS]
+            elif os.path.relpath(dirpath, root) == "usr":
+                dirnames[:] = [d for d in dirnames
+                               if "usr/" + d not in KERNEL_DIRS]
+            for name in filenames:
+                full = os.path.join(dirpath, name)
+                if os.path.islink(full):
+                    continue
+                dyn = read_dynamic(full)
+                if dyn is None:
+                    continue
+                checked += 1
+                obj = "/" + os.path.relpath(full, root)
+                for need in dyn[0]:
+                    if not resolve(args.roots, obj, need, dyn[1]):
+                        missing.setdefault(need, []).append(obj)
+
+    for need in sorted(missing):
+        users = missing[need]
+        print("missing %s, needed by %d: %s" % (
+            need, len(users), " ".join(sorted(users)[:5])))
+    sys.stderr.write("check_elf_deps: %d objects, %d missing libraries\n" %
+                     (checked, len(missing)))
+    if missing and not args.warn:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
