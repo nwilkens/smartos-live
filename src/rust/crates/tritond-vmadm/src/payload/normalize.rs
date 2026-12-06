@@ -688,10 +688,15 @@ const BHYVE_BOOTROMS: &str = if cfg!(target_arch = "aarch64") {
 };
 
 fn bhyve_bootrom_ok(rom: &str) -> bool {
-    if rom.starts_with('/') || rom == "uefi" {
+    if cfg!(target_arch = "aarch64") {
+        // The arm64 brand refuses a ".." component in a ROM path.
+        if rom.starts_with('/') {
+            !rom.split('/').any(|c| c == "..")
+        } else {
+            rom == "uefi" || rom == "uboot"
+        }
+    } else if rom.starts_with('/') || rom == "uefi" {
         true
-    } else if cfg!(target_arch = "aarch64") {
-        rom == "uboot"
     } else {
         // The x86 brand has always passed other names to bhyve unchanged.
         rom != "uboot"
@@ -969,6 +974,19 @@ mod tests {
         assert_eq!(bhyve_bootrom_ok("bios"), !arm64);
         assert_eq!(bhyve_bootrom_ok("rom.bin"), !arm64);
         assert_eq!(bhyve_bootrom_ok(""), !arm64);
+        assert_eq!(bhyve_bootrom_ok("/../etc/rom.bin"), !arm64);
+        assert_eq!(bhyve_bootrom_ok("/roms/.."), !arm64);
+        assert!(bhyve_bootrom_ok("/roms/..rom.bin"));
+    }
+
+    #[test]
+    fn bhyve_bootrom_path_zonecfg_text() {
+        for evil in ["/rom\"; x", "/rom;x", "/rom\nx", "/rom\rx"] {
+            let json = serde_json::json!({"brand": "bhyve", "ram": 512, "bootrom": evil});
+            let p = VmadmCreatePayload::from_json_slice(json.to_string().as_bytes()).unwrap();
+            let err = normalize(p, epoch()).unwrap_err().to_string();
+            assert!(err.contains("not permitted in zonecfg"), "{evil:?}: {err}");
+        }
     }
 
     #[test]
