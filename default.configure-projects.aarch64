@@ -1,0 +1,7 @@
+#
+# Projects for "configure -a aarch64".  The illumos tree must have the arm64
+# port; the upstream illumos-joyent master does not yet, so a local
+# configure-projects normally names it.  illumos-extra is not built for aarch64.
+#
+illumos: master: origin
+local/mdata-client: master: origin

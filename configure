@@ -14,7 +14,7 @@
 #
 # Copyright 2021 Joyent, Inc.
 # Copyright 2024 MNX Cloud, Inc.
-# Copyright 2025 Edgecast Cloud LLC.
+# Copyright 2026 Edgecast Cloud LLC.
 #
 shopt -s xpg_echo
 unalias -a
@@ -41,9 +41,13 @@ fi
 # We configure the projects framework using a 'configure-projects' file. This
 # is a plain text file which contains the project name, the branch we wish to
 # build it at, and either a URL to a git repository or 'origin' to denote the
-# github.com/TritonDataCenter/<repo> location. See create_projects.
+# github.com/TritonDataCenter/<repo> location. See create_projects.  The
+# defaults depend on the target machine, so they are read once the options
+# have been parsed.
 #
-read -r -d '' configure_projects < default.configure-projects
+configure_projects=
+
+source tools/lib/configure_aarch64.sh || exit 1
 
 function warn
 {
@@ -156,6 +160,10 @@ function create_projects
 {
 	local dir="projects/local"
 	local git_stem="https://github.com/TritonDataCenter"
+	local defaults="default.configure-projects"
+
+	[[ "$TARGET_MACH" == "aarch64" ]] && defaults="$defaults.aarch64"
+	read -r -d '' configure_projects < $defaults
 
 	[[ -d "$dir" ]] || mkdir -p "$dir" || fatal "failed to create $dir"
 
@@ -455,10 +463,14 @@ read -r -d '' usage <<EOF
 		do *not* run smatch [default is to run smatch]
 	-s gcc10
 		shadow compilers, comma delimited (gcc10,gcc#) [default: none]
+	-a mach
+		target machine, i386 or aarch64 [default: i386]
 EOF
 
-while getopts "cdhp:P:rSs:" arg; do
+while getopts "a:cdhp:P:rSs:" arg; do
 	case $arg in
+	a)
+		TARGET_MACH=$OPTARG ;;
 	c)
 		ILLUMOS_CLOBBER=yes ;;
 
@@ -495,6 +507,14 @@ done
 [[ -n "$ILLUMOS_CLOBBER" ]] || ILLUMOS_CLOBBER=no
 [[ -n "$PRIMARY_COMPILER" ]] || PRIMARY_COMPILER=gcc10
 [[ -n "$ENABLE_SMATCH" ]] || ENABLE_SMATCH=yes
+[[ -n "$TARGET_MACH" ]] || TARGET_MACH=i386
+
+case $TARGET_MACH in
+i386|aarch64)
+	;;
+*)
+	fatal "unknown target machine $TARGET_MACH" ;;
+esac
 
 PRIMARY_COMPILER_VER=$(echo $PRIMARY_COMPILER | sed 's/^gcc//')
 
@@ -506,6 +526,7 @@ PRIMARY_COMPILER=$PRIMARY_COMPILER
 PRIMARY_COMPILER_VER=$PRIMARY_COMPILER_VER
 SHADOW_COMPILERS=$SHADOW_COMPILERS
 ENABLE_SMATCH=$ENABLE_SMATCH
+TARGET_MACH=$TARGET_MACH
 EOF
 
 [[ -n "$PLATFORM_PASSWORD" ]] && \
@@ -517,18 +538,34 @@ echo "done."
 echo "Creating and updating projects directory ..."
 create_projects
 echo "done."
-echo "Installing packages ... \c "
-install_packages
-echo "done."
-echo "Fetching adjuncts tgz... \c "
-fetch_adjuncts
-echo "done."
-echo "Fetching and extracting closed bins ... \c "
-fetch_closed
-echo "done."
-echo "Generating illumos environment file... \c "
-generate_env
-echo "done."
+if [[ "$TARGET_MACH" == "aarch64" ]]; then
+	#
+	# The aarch64 build is a cross build.  Its toolchain, sysroot and
+	# third-party packages are named in configure-build rather than
+	# installed from pkgsrc, and it uses neither the adjunct tarball nor
+	# the closed binaries.
+	#
+	echo "Checking the aarch64 cross build host ... \c "
+	aarch64_check_host
+	echo "done."
+	aarch64_build_env >> build.env
+	echo "Generating illumos environment file... \c "
+	aarch64_generate_env
+	echo "done."
+else
+	echo "Installing packages ... \c "
+	install_packages
+	echo "done."
+	echo "Fetching adjuncts tgz... \c "
+	fetch_adjuncts
+	echo "done."
+	echo "Fetching and extracting closed bins ... \c "
+	fetch_closed
+	echo "done."
+	echo "Generating illumos environment file... \c "
+	generate_env
+	echo "done."
+fi
 
 cat <<EOF
 Configuration complete. To build the live image run:
