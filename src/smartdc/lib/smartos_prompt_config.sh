@@ -91,6 +91,7 @@ fatal()
 		echo "ERROR: $1"
 	fi
 	echo
+	[[ -n $premade_pool ]] && exit 1
 	echo "System configuration failed, launching a shell."
 	echo "You must reboot to re-run system configuration."
 	echo "A log of setup may be found in /var/log/prompt-config.log"
@@ -1082,7 +1083,7 @@ shift $(($OPTIND - 1))
 # Usually, USBMNT will be /usbkey and USBMOUNTPOINT will be /mnt/usbkey.
 USBMNT=$1
 . /lib/sdc/usb-key.sh
-USBMOUNTPOINT=$(mount_usb_key "" skip)
+[[ -z $premade_pool ]] && USBMOUNTPOINT=$(mount_usb_key "" skip)
 
 # If there is a physical USB it needs to stay mounted for the duration of this
 # script because each call to getanswer will cat the answer_file if the file
@@ -1160,6 +1161,7 @@ if [[ -z ${console} || $(tty) != "/dev/console" ]]; then
 fi
 
 if [ -f /tmp/config_in_progress ]; then
+	[[ -n $premade_pool ]] && fatal "configuration is already in progress"
 	message="
 Configuration is already in progress on another terminal.
 This session can no longer perform system configuration.\n"
@@ -1463,10 +1465,11 @@ mv $tmp_config /usbkey/config || fatal "failed to persist configuration"
 # set the root password
 set +o xtrace
 root_shadow=$(/usr/lib/cryptpass "$root_shadow")
-set -o xtrace
+[[ -n $root_shadow ]] || fatal "failed to hash the root password"
 sed -e "s|^root:[^\:]*:|root:${root_shadow}:|" /etc/shadow > /usbkey/shadow \
       && chmod 400 /usbkey/shadow
 [[ $? -eq 0 ]] || fatal "failed to preserve root pasword"
+set -o xtrace
 
 cp -rp /etc/ssh /usbkey/ssh || fatal "failed to set up preserve host keys"
 
