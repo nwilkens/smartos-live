@@ -19,8 +19,10 @@
 #
 #	AARCH64_CROSS	prefix of the aarch64 cross toolchain (gcc, binutils,
 #			dtc, cross perl)
-#	AARCH64_SYSROOT	aarch64 sysroot holding the third-party headers and
-#			libraries the illumos build links against
+#	AARCH64_BOOTSTRAP
+#			an installed aarch64 image root (OmniOS), which gives
+#			proto.strap the C library, headers and the libraries
+#			that illumos-extra does not build (tools/build_strap_aarch64)
 #	RUST_ROOT	Rust toolchain with the rust-src component
 #	AARCH64_BHYVE_ROM
 #			the bhyve boot ROM (U-Boot), shipped as
@@ -47,7 +49,7 @@ function aarch64_check_host
 {
 	local v
 
-	for v in AARCH64_CROSS AARCH64_SYSROOT RUST_ROOT \
+	for v in AARCH64_CROSS AARCH64_BOOTSTRAP RUST_ROOT \
 	    AARCH64_BHYVE_ROM; do
 		[[ -n "${!v}" ]] || fatal "$v must be set in configure-build"
 		# build.env holds these as make variables, unquoted.
@@ -57,8 +59,9 @@ function aarch64_check_host
 
 	[[ -x "$AARCH64_CROSS/bin/$AARCH64_TRIPLE-gcc" ]] || \
 	    fatal "no $AARCH64_TRIPLE-gcc in $AARCH64_CROSS/bin"
-	[[ -d "$AARCH64_SYSROOT/usr/include" ]] || \
-	    fatal "$AARCH64_SYSROOT does not look like a sysroot"
+	[[ -d "$AARCH64_BOOTSTRAP/usr/include" ]] || \
+	    fatal "$AARCH64_BOOTSTRAP does not look like an image root"
+	AARCH64_SYSROOT=$conf_root/proto.strap
 	[[ -f "$AARCH64_BHYVE_ROM" ]] || \
 	    fatal "no bhyve boot ROM at $AARCH64_BHYVE_ROM"
 	[[ -x "$RUST_ROOT/bin/cargo" && -x "$RUST_ROOT/bin/rustc" ]] || \
@@ -88,6 +91,7 @@ function aarch64_build_env
 NATIVE_CC=$NATIVE_GCC_ROOT/bin/gcc
 AARCH64_CROSS=$AARCH64_CROSS
 AARCH64_TRIPLE=$AARCH64_TRIPLE
+AARCH64_BOOTSTRAP=$AARCH64_BOOTSTRAP
 AARCH64_SYSROOT=$AARCH64_SYSROOT
 RUST_ROOT=$RUST_ROOT
 AARCH64_BHYVE_ROM=$AARCH64_BHYVE_ROM

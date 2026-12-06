@@ -448,8 +448,9 @@ FORCEARG_yes=-f
 
 # build our proto.strap area
 ifeq ($(TARGET_MACH),aarch64)
-# A cross build has no strap area: the cross toolchain is used directly.
-0-strap-stamp: 0-preflight-stamp
+0-strap-stamp: 0-preflight-stamp tools/build_strap_aarch64
+	$(ROOT)/tools/build_strap_aarch64 -b $(AARCH64_BOOTSTRAP) \
+	    -d $(STRAP_PROTO) -j $(MAX_JOBS)
 	touch $@
 else
 0-strap-stamp: 0-preflight-stamp

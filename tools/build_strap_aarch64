@@ -1,0 +1,102 @@
+#!/bin/bash
+#
+# This file and its contents are supplied under the terms of the
+# Common Development and Distribution License ("CDDL"), version 1.0.
+# You may only use this file in accordance with the terms of version
+# 1.0 of the CDDL.
+#
+# A full copy of the text of the CDDL should have accompanied this
+# source.  A copy of the CDDL is also available via the Internet at
+# http://www.illumos.org/license/CDDL.
+#
+
+#
+# Copyright 2026 Edgecast Cloud LLC.
+#
+
+#
+# Build proto.strap for an aarch64 cross build: the compiler sysroot and
+# ADJUNCT_PROTO of the illumos build.  An x86 build gets its C library and
+# headers from the build machine and the rest from the illumos-adjunct
+# tarball; a cross build takes the libraries and headers of an aarch64
+# bootstrap image (an installed OmniOS image root).  The packages whose
+# libraries illumos-extra's strap build provides keep only their versioned
+# shared objects, which other bootstrap libraries need at link time; their
+# headers and link-time names come from illumos-extra.
+#
+
+set -o errexit
+set -o pipefail
+
+usage="$0 -b bootstrap -d protodir -j maxjobs"
+
+REPLACED_PKGS="
+	compress/bzip2
+	library/expat
+	library/idnkit
+	library/libxml2
+	library/security/openssl-3
+	library/zlib
+	runtime/perl
+	runtime/perl/module/sun-solaris
+	system/library/g++-runtime
+	system/library/gcc-runtime
+"
+
+function fatal
+{
+	echo "$(basename $0): $*" >&2
+	exit 1
+}
+
+wsroot=$(cd "$(dirname "$0")/.." && pwd)
+bootstrap=
+protodir=
+max_jobs=
+
+while getopts "b:d:j:" arg; do
+	case $arg in
+	b)	bootstrap=$OPTARG ;;
+	d)	protodir=$OPTARG ;;
+	j)	max_jobs=$OPTARG ;;
+	*)	echo "$usage" >&2; exit 2 ;;
+	esac
+done
+
+[[ -n "$bootstrap" && -n "$protodir" && -n "$max_jobs" ]] || \
+    fatal "$usage"
+[[ "$bootstrap" == /* && "$protodir" == /* ]] || \
+    fatal "-b and -d must be absolute paths"
+[[ -f "$bootstrap/usr/include/stdio.h" && -d "$bootstrap/var/pkg" ]] || \
+    fatal "$bootstrap is not an installed image root"
+elfdump -e "$bootstrap/lib/libc.so.1" | grep -q EM_AARCH64 || \
+    fatal "$bootstrap is not an aarch64 image"
+
+bootstrap=$(cd "$bootstrap" && pwd -P)
+protodir=$(echo "$protodir" | sed 's+//*+/+g; s+/$++')
+case "$bootstrap/" in
+"$protodir"/*)
+	fatal "$protodir would remove the bootstrap image" ;;
+esac
+
+tmpdir=$(mktemp -d /tmp/build_strap_aarch64.XXXXXX)
+trap 'rm -rf "$tmpdir"' EXIT
+
+installed=$({ pkg -R "$bootstrap" list -H $REPLACED_PKGS 2>/dev/null || \
+    true; } | awk '{ print $1 }')
+if [[ -n "$installed" ]]; then
+	pkg -R "$bootstrap" contents -H -o path -t file,link,hardlink \
+	    $installed | { grep -v '\.so\.[0-9][.0-9]*$' || true; }
+fi | sort -u > "$tmpdir/replaced"
+(cd "$bootstrap" && find lib usr/lib usr/include ! -type d | sort) \
+    > "$tmpdir/all"
+comm -23 "$tmpdir/all" "$tmpdir/replaced" > "$tmpdir/keep"
+
+rm -rf "$protodir"
+mkdir -p "$protodir"
+gtar -C "$bootstrap" -cf - --no-recursion --verbatim-files-from \
+    -T "$tmpdir/keep" | gtar -C "$protodir" -xpf -
+
+echo "Building illumos-extra bootstrap at $protodir"
+gmake STRAP=strap MAX_JOBS="$max_jobs" DESTDIR="$protodir" \
+    -C "$wsroot/projects/illumos-extra" install_strap
