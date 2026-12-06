@@ -108,6 +108,10 @@ class Mapper:
     def islink(self, path):
         return os.path.islink(os.path.join(self.proto, path))
 
+    def isfile(self, path):
+        full = os.path.join(self.proto, path)
+        return os.path.isfile(full) and not os.path.islink(full)
+
     def isdir(self, path):
         return os.path.isdir(os.path.join(self.proto, path))
 
@@ -175,7 +179,8 @@ class Mapper:
                     return cand, os.readlink(os.path.join(self.proto, cand))
         for cand in cands:
             if self.exists(cand) and (kind == "s" or self.islink(cand)) and \
-                    not (kind == "s" and cand == path and len(cands) == 1):
+                    not (kind == "s" and cand == path and len(cands) == 1 and
+                    self.isfile(cand)):
                 continue
             parent = os.path.dirname(cand)
             if parent and not self.isdir(parent) and len(cands) > 1:
