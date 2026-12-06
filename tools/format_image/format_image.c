@@ -47,7 +47,7 @@
  *
  * Machines without a BIOS (aarch64) boot only through the ESP.  Without -m
  * and -b, partition 1 is left unused, the root partition follows the ESP and
- * the MBR is the protective one that libefi writes.
+ * the MBR is the protective one that libefi writes, with IMAGE_MAJOR added.
  * It is sort of an unholy merger of zpool_label_disk(ZPOOL_CREATE_BOOT_LABEL)
  * and installboot(8).
  *
@@ -218,6 +218,30 @@ write_mbr(char *mbr, size_t esplen, size_t biosbootlen)
 	bzero(mbr + STAGE1_BPB_OFFSET, STAGE1_BPB_SIZE);
 
 	uuid_generate(uuidp);
+
+	if (pwrite(outfile, mbr, SECTOR_SIZE, 0) != SECTOR_SIZE)
+		err(EXIT_FAILURE, "failed to write MBR");
+}
+
+/*
+ * Mark the protective MBR that libefi wrote with the image version, as
+ * write_mbr() does for the BIOS MBR.
+ */
+static void
+write_version(void)
+{
+	char mbr[SECTOR_SIZE];
+
+	if (pread(outfile, mbr, SECTOR_SIZE, 0) != SECTOR_SIZE)
+		err(EXIT_FAILURE, "failed to read MBR");
+
+	if (((struct mboot *)mbr)->signature != MBB_MAGIC) {
+		errx(EXIT_FAILURE, "protective MBR has incorrect magic %hx",
+		    ((struct mboot *)mbr)->signature);
+	}
+
+	mbr[STAGE1_MBR_VERSION] = IMAGE_MAJOR;
+	mbr[STAGE1_MBR_VERSION + 1] = IMAGE_MINOR;
 
 	if (pwrite(outfile, mbr, SECTOR_SIZE, 0) != SECTOR_SIZE)
 		err(EXIT_FAILURE, "failed to write MBR");
@@ -399,6 +423,7 @@ main(int argc, char *argv[])
 
 	if (!legacy) {
 		write_efi(esplen, B_FALSE);
+		write_version();
 		write_esp(esp, esplen);
 		(void) close(outfile);
 		return (EXIT_SUCCESS);
