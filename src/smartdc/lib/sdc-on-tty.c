@@ -21,6 +21,7 @@
 
 /*
  * Copyright 2012, Joyent, Inc. All rights reserved.
+ * Copyright 2026 Edgecast Cloud LLC.
  */
 
 /*
@@ -46,7 +47,6 @@
 #include <stdlib.h>
 #include <sys/wait.h>
 #include <stropts.h>
-#include <limits.h>
 
 #define MAXDEVS		10
 
@@ -104,7 +104,7 @@ main(int argc, char **argv)
 	int stat;
 	pid_t procs[MAXDEVS];
 	char *devs[MAXDEVS];
-	char *args[ARG_MAX];
+	char **args;
 	extern char *optarg;
 	extern int optind;
 
@@ -133,10 +133,7 @@ main(int argc, char **argv)
 		exit(1);
 	}
 
-	for (i = 0; optind < argc; i++, optind++) {
-		args[i] = argv[optind];
-	}
-	args[i] = NULL;
+	args = &argv[optind];
 
 	for (i = 0; i < ndevs; i++) {
 		pid = run_cmd(devs[i], args);
