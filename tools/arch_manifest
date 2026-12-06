@@ -128,13 +128,17 @@ class Mapper:
     def prune_links(self):
         """
         Drop links, other than those the proto area has, whose target is an
-        entry that was dropped.
+        entry that was dropped, until none is left.
         """
-        for path, resolved in self.links.items():
-            if resolved in self.dropped_paths and \
-                    self.find(resolved) is None and \
-                    not self.islink(path) and path in self.entries:
-                self.drop(path, self.entries.pop(path))
+        pruned = True
+        while pruned:
+            pruned = False
+            for path, resolved in self.links.items():
+                if resolved in self.dropped_paths and \
+                        self.find(resolved) is None and \
+                        not self.islink(path) and path in self.entries:
+                    self.drop(path, self.entries.pop(path))
+                    pruned = True
         self.order = [p for p in self.order if p in self.entries]
 
     def link_target(self, path, target, cand):
@@ -194,9 +198,11 @@ class Mapper:
                 self.drop(path, line)
                 return
             self.emit(mapped[0], "%s %s=%s" % (kind, mapped[0], mapped[1]))
-            if kind == "s" and not target.startswith("/"):
+            if kind == "s":
+                base = "" if target.startswith("/") else \
+                    os.path.dirname(path)
                 self.links[mapped[0]] = os.path.normpath(
-                    os.path.join(os.path.dirname(path), target))
+                    os.path.join(base, target.lstrip("/")))
             return
 
         path = fields[1]
