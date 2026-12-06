@@ -1,0 +1,36 @@
+#
+# Copyright 2026 Edgecast Cloud LLC.
+#
+# OmniOS braich packages that deliver, on aarch64, what illumos-extra builds
+# for the x86 platform.  tools/build_braich copies the files of these
+# packages, and not of their dependencies, into the proto area.
+#
+archiver/gnu-tar
+compress/brotli
+compress/bzip2
+compress/gzip
+compress/lz4
+compress/xz
+compress/zstd
+editor/vim
+library/expat
+library/idnkit
+library/libidn
+library/libpsl
+library/libxml2
+library/ncurses
+library/nghttp2
+library/pcre2
+library/readline
+library/security/openssl-3
+library/zlib
+network/openssh
+network/openssh-server
+shell/bash
+system/library/g++-runtime
+system/library/gcc-runtime
+terminal/screen
+text/less
+web/ca-bundle
+web/curl
+web/wget
