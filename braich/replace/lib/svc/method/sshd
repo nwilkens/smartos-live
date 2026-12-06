@@ -51,7 +51,7 @@ case $1 in
 	;;
 *)
 	echo "Usage: $0 start"
-	rc=$SMF_ERROR_FATAL
+	rc=$SMF_EXIT_ERR_FATAL
 	;;
 esac
 
