@@ -92,10 +92,12 @@ def read_dynamic(path):
         return data[start:data.index(b"\0", start)].decode()
 
     needed = [string(v) for t, v in entries if t == DT_NEEDED]
+    # ld.so.1 ignores DT_RPATH when DT_RUNPATH is present.
+    paths = [v for t, v in entries if t == DT_RUNPATH] or \
+        [v for t, v in entries if t == DT_RPATH]
     runpaths = []
-    for t, v in entries:
-        if t in (DT_RUNPATH, DT_RPATH):
-            runpaths += [p for p in string(v).split(":") if p]
+    for v in paths:
+        runpaths += [p for p in string(v).split(":") if p]
     return needed, runpaths
 
 
@@ -138,7 +140,10 @@ def resolve(roots, obj, needed, runpaths):
     origin = os.path.dirname(obj)
     for d in [p.replace("$ORIGIN", origin) for p in runpaths] + \
             list(DEFAULT_DIRS):
-        if exists(roots, os.path.normpath(os.path.join(d, needed))):
+        # Relative entries depend on the working directory at run time.
+        if not d.startswith("/"):
+            continue
+        if exists(roots, os.path.join(d, needed)):
             return True
     return False
 
