@@ -120,17 +120,19 @@ MANCHECK_CONFS := \
 	$(ROOT)/projects/illumos/mancheck.conf \
 	$(shell ls projects/local/*/mancheck.conf 2>/dev/null)
 
+WORLD_MANIFESTS +=	$(MPROTO)/illumos-extra.manifest
+MANCHECK_CONFS +=	$(ROOT)/projects/illumos-extra/mancheck.conf
+
 #
-# On aarch64 the third-party userland comes from OmniOS braich packages
-# (tools/build_braich) instead of illumos-extra, and the illumos manifests,
-# which list x86 paths, are mapped to the aarch64 proto (tools/arch_manifest).
+# On aarch64 illumos-extra is cross-built, and the illumos and illumos-extra
+# manifests, which list x86 paths, are mapped to the aarch64 proto
+# (tools/arch_manifest).
 #
 ifeq ($(TARGET_MACH),aarch64)
-WORLD_MANIFESTS +=	$(MPROTO)/braich.manifest
-BRAICH_PROTO =		$(ROOT)/proto.braich
-BRAICH_MANIFEST =	$(ROOT)/braich.manifest
 ARCH_MANIFEST =		$(PYTHON) -I ./tools/arch_manifest -m $(TARGET_MACH) \
 			    -p $(PROTO)
+# dtrace -G for aarch64 objects (openssh's SFTP provider).
+SUBDIR_DEFS +=		DTRACE=$(CTFBINDIR)/../amd64/dtrace
 # Entries for files that exist only on this machine.
 ILLUMOS_ARCH_MANIFEST =	$(wildcard projects/illumos/manifest.$(TARGET_MACH))
 CROSS_CC =		$(AARCH64_CROSS)/bin/$(AARCH64_TRIPLE)-gcc \
@@ -139,9 +141,6 @@ CROSS_CC =		$(AARCH64_CROSS)/bin/$(AARCH64_TRIPLE)-gcc \
 			    -L$(PROTO)/lib -L$(PROTO)/usr/lib
 LOCAL_DEFS =		CC="$(CROSS_CC)"
 DRIVERS_STAMP =		0-drivers-stamp
-else
-WORLD_MANIFESTS +=	$(MPROTO)/illumos-extra.manifest
-MANCHECK_CONFS +=	$(ROOT)/projects/illumos-extra/mancheck.conf
 endif
 
 BOOT_MANIFESTS := \
@@ -304,9 +303,6 @@ $(BOOT_MPROTO)/illumos.manifest: projects/illumos/boot.manifest \
 	$(ARCH_MANIFEST) -b -r $(ROOT)/log/boot.manifest.dropped \
 	    projects/illumos/boot.manifest > $@.tmp
 	mv $@.tmp $@
-
-$(MPROTO)/braich.manifest: 0-extra-stamp braich/manifest | $(MPROTO)
-	cat $(BRAICH_MANIFEST) braich/manifest > $@
 else
 $(MPROTO)/illumos.manifest: projects/illumos/manifest | $(MPROTO)
 	cp projects/illumos/manifest $(MPROTO)/illumos.manifest
@@ -319,6 +315,15 @@ $(MPROTO)/illumos-extra.manifest: 0-extra-stamp \
     projects/illumos-extra/manifest | $(MPROTO)
 	gmake DESTDIR=$(MPROTO) DESTNAME=illumos-extra.manifest \
 	    -C projects/illumos-extra manifest; \
+	$(ARCH_MANIFEST_EXTRA)
+
+ifeq ($(TARGET_MACH),aarch64)
+ARCH_MANIFEST_EXTRA = \
+	mkdir -p $(ROOT)/log && \
+	$(ARCH_MANIFEST) -r $(ROOT)/log/illumos-extra.manifest.dropped \
+	    $@ > $@.tmp && mv $@.tmp $@
+$(MPROTO)/illumos-extra.manifest: tools/arch_manifest
+endif
 
 $(MPROTO)/%.sd.manifest: projects/local/%/Makefile projects/local/%/manifest
 	cd $(ROOT)/projects/local/$* && \
@@ -469,20 +474,13 @@ ifeq ($(TARGET_MACH),aarch64)
 	$(PYTHON) -I ./tools/build_driver_files -m $(TARGET_MACH) \
 	    -s $(ROOT)/projects/illumos/usr/src -p $(PROTO)
 	touch $@
+endif
 
-0-extra-stamp: 0-preflight-stamp 0-illumos-stamp braich/packages.aarch64 \
-    tools/build_braich $(shell find braich/replace -type f)
-	$(PYTHON) -I ./tools/build_braich -r $(BRAICH_REPO) \
-	    -i $(BRAICH_PROTO) -p $(PROTO) -o $(BRAICH_MANIFEST) \
-	    -R braich/replace braich/packages.aarch64
-	touch $@
-else
 0-extra-stamp: 0-preflight-stamp 0-illumos-stamp
 	(cd $(ROOT)/projects/illumos-extra && \
 	    gmake $(SUBDIR_DEFS) DESTDIR=$(PROTO) \
 	    install)
 	touch $@
-endif
 
 0-livesrc-stamp: 0-illumos-stamp 0-strap-stamp 0-extra-stamp
 	@echo "========== building src =========="
