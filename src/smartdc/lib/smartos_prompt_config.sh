@@ -1344,8 +1344,10 @@ a self-booting pool.\n"
 		boot_from_zpool="no"
 	fi
 
-	printheader "Pkgsrc Tools"
-	message="
+	# There is no pkgsrc bootstrap for the aarch64 global zone yet.
+	if [[ $(uname -p) != aarch64 ]]; then
+		printheader "Pkgsrc Tools"
+		message="
 Would you like to install 3rd party add-on software tools?
 
 These tools, while not part of SmartOS, have been compiled to work
@@ -1353,10 +1355,11 @@ in the global zone.
 
 Note that external Internet access is required to install pkgsrc.\n\n"
 
-	printf "$message"
-	promptval "Install pkgsrc?" "y" "install_pkgsrc"
-	if [[ "${val,,}" =~ ^(y|yes|true)$ ]]; then
-		install_pkgsrc=true
+		printf "$message"
+		promptval "Install pkgsrc?" "y" "install_pkgsrc"
+		if [[ "${val,,}" =~ ^(y|yes|true)$ ]]; then
+			install_pkgsrc=true
+		fi
 	fi
 
 	printheader "System Configuration"
