@@ -14,6 +14,7 @@
 #
 # Copyright 2022 Joyent, Inc.
 # Copyright 2025 MNX Cloud, Inc.
+# Copyright 2026 Edgecast Cloud LLC.
 #
 
 # shellcheck disable=1091
@@ -112,6 +113,29 @@ getbootable() {
 
 declare activestamp
 activestamp=$(uname -v | sed 's/joyent_//g')
+
+# aarch64 systems boot only through UEFI, and the default download site has
+# no aarch64 platform images.  PI_UNIX is expanded by the loader.
+ARCH=$(uname -p)
+if [[ $ARCH == aarch64 ]]; then
+	EFI_BOOT=bootaa64.efi
+	PI_UNIX='platform/${IMPLARCH}/kernel/aarch64/unix'
+	PI_ARCHIVE=platform/armv8/aarch64/boot_archive
+else
+	EFI_BOOT=bootx64.efi
+	PI_UNIX=platform/i86pc/kernel/amd64/unix
+	PI_ARCHIVE=platform/i86pc/amd64/boot_archive
+fi
+
+no_download() {
+	if [[ $ARCH == aarch64 && $URL_PREFIX == "$BUILTIN_URL_PREFIX" ]]; then
+		[[ -n $1 ]] && /bin/rm -rf "$1"
+		eecho "The default download site has no $ARCH platform images."
+		err "Install from media, a file or a URL, or set" \
+		    "PIADM_URL_PREFIX or DEFAULT_URL_PREFIX in $PIADM_CONF."
+	fi
+}
+
 declare installstamp
 
 poolpresent() {
@@ -193,6 +217,7 @@ vcurl() {
 
 # Default well-known source of SmartOS Platform Images
 DEFAULT_URL_PREFIX=https://us-central.manta.mnx.io/Joyent_Dev/public/SmartOS/
+BUILTIN_URL_PREFIX=$DEFAULT_URL_PREFIX
 # Default path for piadm's configuration
 PIADM_CONF=/var/piadm/piadm.conf
 
@@ -368,6 +393,7 @@ EOF
 }
 
 avail() {
+	no_download
 	# For now, assume that the URL_PREFIX points to a Manta
 	# back-end and we use Manta methods for querying (and json(1)
 	# to help us out).  If the user overrides with
@@ -444,6 +470,7 @@ install() {
 
 	# Special-case of "latest"
 	if [[ "$1" == "latest" ]]; then
+		no_download "${tdir}"
 		# Well-known URL for the latest PI using conventions from
 		# URL_PREFIX.  Grab the latest-version ISO. Before proceeding,
 		# make sure it's the current one.
@@ -566,6 +593,7 @@ install() {
 
 		# Confirm this is a legitimate build stamp.
 		# Use conventions from site hosted in URL_PREFIX.
+		no_download "${tdir}"
 		vecho "Downloading ISO for Platform Image $1"
 		checkurl=${URL_PREFIX}/$1/index.html
 		# Always be silent, use ${CURL[@]}.
@@ -605,6 +633,12 @@ install() {
 	fi
 
 	vecho "Installing PI $stamp"
+
+	if [[ $ARCH == aarch64 && ! -d ${tdir}/mnt/platform/armv8 ]]; then
+		[[ "$iso" == "yes" ]] && umount "${tdir}/mnt"
+		/bin/rm -rf "${tdir:?}"
+		err "$1 is not an $ARCH platform image"
+	fi
 
 	# At this point we have ${tdir}/mnt which contains at least
 	# "platform".  If "iso" is yes, it also contains "boot",
@@ -752,10 +786,10 @@ list() {
 	done
 }
 
-update_boot_sectors() {
-	pool=$1
-	bootfs=$2
-	flag=$3
+# Set boot_devices to the disks of pool $1 and suffix to the slice that holds
+# ZFS (s1 when s0 is an ESP).
+get_boot_devices() {
+	local pool=$1 flag=$2
 
 	# XXX WARNING -- illumos#12894 will allow slogs.  We will need to
 	# alter the generation of boot_devices accordingly.  Generate the
@@ -792,13 +826,26 @@ update_boot_sectors() {
 			suffix=s1
 		else
 			suffix=s0
+			if [[ $ARCH == aarch64 && "$flag" != "-d" ]]; then
+				fatal "Pool $pool has no EFI System Partition" \
+				    "(create it with zpool create -B)"
+			fi
 		fi
 	else
 		# Guaranteed that s0 is EFI System Partition, ZFS lives on s1.
 		suffix=s1
 	fi
+}
+
+update_boot_sectors() {
+	pool=$1
+	bootfs=$2
+	flag=$3
+
+	get_boot_devices "$pool" "$flag"
 
 	some=0
+	failed=0
 	for a in "${boot_devices[@]}"; do
 		if [[ "$flag" == "-d" ]]; then
 			if [[ "$suffix" == "s0" ]]; then
@@ -827,13 +874,20 @@ update_boot_sectors() {
 			# loader-into-EFI-System-Partition this way.
 			# Trailing / is important in the -b argument
 			# because boot is actually a symlink.
-			if installboot -m -b "/${bootfs}/boot/" \
-				"/${bootfs}/boot/pmbr" \
-				"/${bootfs}/boot/gptzfsboot" \
-				"/dev/rdsk/${a}${suffix}" > /dev/null 2>&1 ; then
+			if [[ $ARCH == aarch64 ]]; then
+				ib=(installboot -b "/${bootfs}/boot/"
+				    "/dev/rdsk/${a}${suffix}")
+			else
+				ib=(installboot -m -b "/${bootfs}/boot/"
+				    "/${bootfs}/boot/pmbr"
+				    "/${bootfs}/boot/gptzfsboot"
+				    "/dev/rdsk/${a}${suffix}")
+			fi
+			if "${ib[@]}" > /dev/null 2>&1 ; then
 				some=1
 			else
 				eecho "WARNING: Can't installboot on ${a}${suffix}"
+				failed=1
 			fi
 		fi
 	done
@@ -842,6 +896,9 @@ update_boot_sectors() {
 	# enough for command success.
 	if [[ $some -eq 0 ]]; then
 		fatal "Could not modify ANY vdevs of pool $2"
+	fi
+	if [[ $ARCH == aarch64 && $failed -ne 0 ]]; then
+		fatal "Could not install the loader on every disk of pool $pool"
 	fi
 }
 
@@ -982,7 +1039,7 @@ EOF
 		cat >> ./os/pi.rc <<EOF
 
 set ${menusetprefix}caption[$((itemnum + 3))]="${pi}"
-set ${menusetprefix}command[$((itemnum + 3))]="pi_unload s\" set bootpi=${pi}\" evaluate s\" load /os/${pi}/platform/i86pc/kernel/amd64/unix\" evaluate s\" load -t rootfs /os/${pi}/platform/i86pc/amd64/boot_archive\" evaluate pi_draw_screen"
+set ${menusetprefix}command[$((itemnum + 3))]="pi_unload s\" set bootpi=${pi}\" evaluate s\" load /os/${pi}/${PI_UNIX}\" evaluate s\" load -t rootfs /os/${pi}/${PI_ARCHIVE}\" evaluate pi_draw_screen"
 set pi${pagenum}ansi_caption[$((itemnum + 3))]="${pi}"
 
 EOF
@@ -1471,6 +1528,12 @@ enablepool() {
 		err "using 'sdcadm experimental update-gz-tools' and try again."
 	fi
 
+	# Fail before changing the pool if it has no ESP to boot from.
+	if [[ $ARCH == aarch64 ]]; then
+		poolpresent "$pool"
+		get_boot_devices "$pool"
+	fi
+
 	if ispoolenabled "$pool" ; then
 		# NOTE: Different actions depending on standalone, CN, or HN.
 		if [[ -d /${bootfs}/platform/. && -d /${bootfs}/boot/. ]]; then
@@ -1618,7 +1681,11 @@ bootable() {
 
 	for pool in "${allpools[@]}"; do
 		if zpool list -Ho bootfs "$pool" | grep -q "${pool}/boot" ; then
-			bootable="BIOS"
+			if [[ $ARCH == aarch64 ]]; then
+				bootable=""
+			else
+				bootable="BIOS"
+			fi
 			# Check for pcfs partition on pool disks.
 			mapfile -t boot_devices < \
 				<(zpool list -vHP "${pool}" | \
@@ -1629,15 +1696,19 @@ bootable() {
 				# Assume that s0 on the physical disk would be
 				# where the EFI System Partition (ESP) lives.
 				# A pcfs mount, ALONG WITH a check for a
-				# bootx64.efi executable, can confirm/deny
+				# $EFI_BOOT executable, can confirm/deny
 				# it. Do this instead of just checking for
 				# bootsize because we can further
 				# integrity-check here if need be.
 
 				if mount -F pcfs "/dev/dsk/${noslice}s0" "$tdir" \
 					> /dev/null 2>&1 && \
-					[[ -f "$tdir/EFI/Boot/bootx64.efi" ]]; then
-					efi="and UEFI"
+					[[ -f "$tdir/EFI/Boot/$EFI_BOOT" ]]; then
+					if [[ -n $bootable ]]; then
+						efi="and UEFI"
+					else
+						efi="UEFI"
+					fi
 				else
 					efi=""
 				fi
@@ -1648,6 +1719,9 @@ bootable() {
 			efi=""
 		fi
 
+		if [[ -z $bootable && -z $efi ]]; then
+			bootable="non-bootable (no ESP)"
+		fi
 		printf "%-30s ==> %s %s\n" "$pool" "$bootable" "$efi"
 	done
 }
