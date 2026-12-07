@@ -142,7 +142,7 @@ pub fn normalize(
 
     let customer_metadata = payload.customer_metadata.unwrap_or_default();
     let mut internal_metadata = payload.internal_metadata.unwrap_or_default();
-    let nocloud = detect_nocloud(&customer_metadata, &internal_metadata);
+    let nocloud = detect_nocloud(brand, &customer_metadata, &internal_metadata);
 
     // Insert the NoCloud cidata seed disk for bhyve guests and record its
     // path so it can be regenerated later (nocloud.js updatePayloadDisks).
@@ -337,10 +337,20 @@ fn parse_limit_priv(brand: Brand, v: Option<&Value>) -> Vec<String> {
     }
 }
 
-fn detect_nocloud(customer: &JsonMap, internal: &JsonMap) -> bool {
-    let is_nocloud = |m: &JsonMap, key: &str| m.get(key).and_then(Value::as_str) == Some("nocloud");
-    is_nocloud(internal, "cloudinit_datasource")
-        || is_nocloud(customer, "org.smartos:cloudinit_datasource")
+/// On aarch64 every bhyve guest gets the seed unless the payload names
+/// another datasource: see [`crate::seed`].
+fn detect_nocloud(brand: Brand, customer: &JsonMap, internal: &JsonMap) -> bool {
+    let named: Vec<&str> = [
+        internal.get("cloudinit_datasource"),
+        customer.get("org.smartos:cloudinit_datasource"),
+    ]
+    .into_iter()
+    .filter_map(|v| v.and_then(Value::as_str).filter(|s| !s.is_empty()))
+    .collect();
+    if named.contains(&"nocloud") {
+        return true;
+    }
+    cfg!(target_arch = "aarch64") && brand == Brand::Bhyve && named.is_empty()
 }
 
 fn normalize_nics(
@@ -1479,6 +1489,24 @@ mod tests {
             "internal_metadata": { "cloudinit_datasource": "nocloud" }
         }));
         assert!(spec.nocloud);
+    }
+
+    #[test]
+    fn aarch64_bhyve_gets_nocloud_by_default() {
+        let spec = parse(serde_json::json!({"brand": "bhyve", "ram": 512}));
+        assert_eq!(spec.nocloud, cfg!(target_arch = "aarch64"));
+        let spec = parse(serde_json::json!({
+            "brand": "bhyve", "ram": 512,
+            "customer_metadata": { "org.smartos:cloudinit_datasource": "smartos" }
+        }));
+        assert!(!spec.nocloud);
+        let spec = parse(serde_json::json!({
+            "brand": "bhyve", "ram": 512,
+            "internal_metadata": { "cloudinit_datasource": "" }
+        }));
+        assert_eq!(spec.nocloud, cfg!(target_arch = "aarch64"));
+        let spec = parse(serde_json::json!({"brand": "joyent-minimal"}));
+        assert!(!spec.nocloud);
     }
 
     #[test]
