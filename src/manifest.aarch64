@@ -17,3 +17,4 @@
 # Entries for aarch64 only, added to "manifest".
 #
 f usr/share/bhyve/uboot-rom.bin 0444 root bin
+f smartdc/bin/cloud-image-import 0555 root bin

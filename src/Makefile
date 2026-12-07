@@ -187,6 +187,10 @@ BUILT_SMARTDC_TARGETS = \
 	smartdc/bin/pkgsrc-setup \
 	smartdc/bin/qemu-exec
 
+ifeq ($(TARGET_MACH),aarch64)
+BUILT_SMARTDC_TARGETS += smartdc/bin/cloud-image-import
+endif
+
 SMARTDC_TARGETS = $(BUILT_SMARTDC_TARGETS)
 
 BUILT_SMARTDC_LIB_TARGETS = \
